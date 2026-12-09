@@ -932,6 +932,10 @@ function renderAdminTurmas(){
           <button class="btn sucesso pequeno" id="btn-mostrar-selecionadas">Mostrar selecionadas</button>
         </div>
       </div>
+      <div class="linha-form">
+        <div><label>Ocultar por texto no nome (ex: "2027")</label><input type="text" id="input-termo-ocultar" placeholder="Ex: 2027.1"></div>
+        <div style="flex:0;"><button class="btn secundario" id="btn-ocultar-por-texto">Ocultar correspondentes</button></div>
+      </div>
       <div class="table-container" id="tabela-turmas-admin-ativas">Carregando...</div>
     </div>
     <div class="card">
@@ -1007,6 +1011,28 @@ function renderAdminTurmas(){
       toast(e.message, "erro");
     } finally { hideLoading(); }
   }
+
+  document.getElementById("btn-ocultar-por-texto").addEventListener("click", async () => {
+    const termo = document.getElementById("input-termo-ocultar").value.trim().toLowerCase();
+    if (!termo) return toast("Digite um texto para buscar no nome da turma", "erro");
+    showLoading();
+    try {
+      const snap = await db.collection("turmas").get();
+      const correspondentes = snap.docs.filter(d => (d.data().nome || "").toLowerCase().includes(termo) && d.data().oculta !== true);
+      hideLoading();
+      if (correspondentes.length === 0) return toast('Nenhuma turma visível encontrada com esse texto no nome', "erro");
+      const ok = confirm(`Encontradas ${correspondentes.length} turma(s) com "${termo}" no nome:\n\n${correspondentes.map(d => "- " + d.data().nome).join("\n")}\n\nOcultar todas essas?`);
+      if (!ok) return;
+      showLoading();
+      const batch = db.batch();
+      correspondentes.forEach(d => batch.update(d.ref, { oculta: true }));
+      await batch.commit();
+      toast(`${correspondentes.length} turma(s) ocultada(s)`, "sucesso");
+      document.getElementById("input-termo-ocultar").value = "";
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  });
 
   const unsub = db.collection("turmas").orderBy("criadoEm", "desc").onSnapshot(snap => {
     turmasAtivasIds = snap.docs.filter(d => d.data().arquivada !== true).map(d => d.id);

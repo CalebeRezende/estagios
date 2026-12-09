@@ -552,7 +552,7 @@ function renderAdminDashboard(){
   }
 
   const unsubTurmas = db.collection("turmas").onSnapshot(snap => {
-    turmasAtivasIds = new Set(snap.docs.filter(d => d.data().arquivada !== true).map(d => d.id));
+    turmasAtivasIds = new Set(snap.docs.filter(d => d.data().arquivada !== true && d.data().oculta !== true).map(d => d.id));
     renderBarrasDocumentos();
   });
   const unsubMatriculas = db.collection("matriculas").where("status", "==", "aprovado").onSnapshot(snap => {
@@ -899,6 +899,7 @@ function renderAdminTurmas(){
         <div><label>Email do professor</label><input type="email" id="input-email-professor-turma"></div>
         <div style="flex:0;"><button class="btn" id="btn-criar-turma-admin">Criar turma</button></div>
       </div>
+      <label style="display:flex;align-items:center;gap:6px;font-weight:normal;margin-top:8px;"><input type="checkbox" id="input-criar-turma-oculta" style="width:auto;"> Criar oculta (não aparece para professor/aluno até eu revelar)</label>
       <p style="font-size:.8em;color:#888;">Não precisa que o professor já tenha entrado na plataforma antes — o acesso dele é liberado no primeiro login com esse e-mail.</p>
     </div>
     <div class="card">
@@ -908,6 +909,7 @@ function renderAdminTurmas(){
         <code>Turno&nbsp;&nbsp;Período&nbsp;&nbsp;Nome da disciplina&nbsp;&nbsp;Nome do professor&nbsp;&nbsp;Email do professor</code>
       </div>
       <textarea id="textarea-turmas-lote" rows="8" placeholder="MATUTINO	1º Ano – 1º e 2º Semestres	Práticas Educacionais na 1ª Infância	Elizabeth Sanada Gurgueira	elizabeth@escola.com"></textarea>
+      <label style="display:flex;align-items:center;gap:6px;font-weight:normal;margin-top:10px;"><input type="checkbox" id="input-importar-turmas-ocultas" style="width:auto;"> Criar todas ocultas (não aparecem para professor/aluno até eu revelar)</label>
       <button class="btn" id="btn-importar-turmas-lote" style="margin-top:10px;">Importar turmas</button>
       <div id="resultado-import-turmas" style="margin-top:16px;"></div>
     </div>
@@ -923,7 +925,13 @@ function renderAdminTurmas(){
       </div>
     </div>
     <div class="card">
-      <h2>Turmas ativas</h2>
+      <div class="secao-titulo">
+        <h2 style="margin:0;">Turmas ativas</h2>
+        <div class="btn-group">
+          <button class="btn secundario pequeno" id="btn-ocultar-selecionadas">Ocultar selecionadas</button>
+          <button class="btn sucesso pequeno" id="btn-mostrar-selecionadas">Mostrar selecionadas</button>
+        </div>
+      </div>
       <div class="table-container" id="tabela-turmas-admin-ativas">Carregando...</div>
     </div>
     <div class="card">
@@ -936,16 +944,18 @@ function renderAdminTurmas(){
     const nome = document.getElementById("input-nome-turma-admin").value.trim();
     const professorNome = document.getElementById("input-nome-professor-turma").value.trim();
     const professorEmail = document.getElementById("input-email-professor-turma").value.trim().toLowerCase();
+    const oculta = document.getElementById("input-criar-turma-oculta").checked;
     if (!nome) return toast("Informe o nome da turma", "erro");
     if (!professorNome || !emailValido(professorEmail)) return toast("Informe nome e e-mail válidos do professor", "erro");
     showLoading();
     try {
       await criarOuAtualizarConvite(professorNome, professorEmail, "professor");
-      await criarTurmaComCodigoUnico(nome, professorEmail, professorNome);
+      await criarTurmaComCodigoUnico(nome, professorEmail, professorNome, oculta);
       toast("Turma criada com sucesso", "sucesso");
       document.getElementById("input-nome-turma-admin").value = "";
       document.getElementById("input-nome-professor-turma").value = "";
       document.getElementById("input-email-professor-turma").value = "";
+      document.getElementById("input-criar-turma-oculta").checked = false;
     } catch (e){
       toast(e.message, "erro");
     } finally { hideLoading(); }
@@ -979,29 +989,53 @@ function renderAdminTurmas(){
     } finally { hideLoading(); }
   });
 
+  document.getElementById("btn-ocultar-selecionadas").addEventListener("click", () => aplicarOcultarEmLote(true));
+  document.getElementById("btn-mostrar-selecionadas").addEventListener("click", () => aplicarOcultarEmLote(false));
+
+  async function aplicarOcultarEmLote(ocultar){
+    const ids = Array.from(document.querySelectorAll(".checkbox-turma:checked")).map(c => c.dataset.id);
+    if (ids.length === 0) return toast("Selecione ao menos uma turma", "erro");
+    const ok = confirm(`${ocultar ? "Ocultar" : "Mostrar"} ${ids.length} turma(s) selecionada(s)?`);
+    if (!ok) return;
+    showLoading();
+    try {
+      const batch = db.batch();
+      ids.forEach(id => batch.update(db.collection("turmas").doc(id), { oculta: ocultar }));
+      await batch.commit();
+      toast(`${ids.length} turma(s) ${ocultar ? "ocultada(s)" : "reveladas(s)"}`, "sucesso");
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  }
+
   const unsub = db.collection("turmas").orderBy("criadoEm", "desc").onSnapshot(snap => {
     turmasAtivasIds = snap.docs.filter(d => d.data().arquivada !== true).map(d => d.id);
     const linha = doc => {
       const t = doc.data();
       const arquivada = t.arquivada === true;
+      const oculta = t.oculta === true;
       return `
         <tr class="linha-turma-admin" data-id="${doc.id}" style="cursor:pointer;">
-          <td>${escapeHtml(t.nome)}</td>
+          <td><input type="checkbox" class="checkbox-turma" data-id="${doc.id}" onclick="event.stopPropagation()"></td>
+          <td>${escapeHtml(t.nome)} ${oculta ? badge({ label: "Oculta", cor: "#7f8c8d" }) : ""}</td>
           <td>${escapeHtml(t.professorNome)}</td>
           <td><span class="codigo">${escapeHtml(t.codigo)}</span></td>
           <td>${fmtData(t.criadoEm)}</td>
-          <td><button class="btn ${arquivada ? "sucesso" : "secundario"} pequeno btn-arquivar-turma" data-id="${doc.id}" data-arquivada="${arquivada}">${arquivada ? "Reativar" : "Arquivar"}</button></td>
+          <td class="btn-group">
+            <button class="btn ${arquivada ? "sucesso" : "secundario"} pequeno btn-arquivar-turma" data-id="${doc.id}" data-arquivada="${arquivada}">${arquivada ? "Reativar" : "Arquivar"}</button>
+            <button class="btn ${oculta ? "sucesso" : "secundario"} pequeno btn-ocultar-turma" data-id="${doc.id}" data-oculta="${oculta}">${oculta ? "Mostrar" : "Ocultar"}</button>
+          </td>
         </tr>`;
     };
     const ativas = snap.docs.filter(d => d.data().arquivada !== true).map(linha).join("");
     const arquivadas = snap.docs.filter(d => d.data().arquivada === true).map(linha).join("");
-    const cabecalho = `<thead><tr><th>Turma</th><th>Professor(a)</th><th>Código</th><th>Criada em</th><th>Ação</th></tr></thead>`;
+    const cabecalho = `<thead><tr><th></th><th>Turma</th><th>Professor(a)</th><th>Código</th><th>Criada em</th><th>Ação</th></tr></thead>`;
 
     document.getElementById("tabela-turmas-admin-ativas").innerHTML = `
-      <table>${cabecalho}<tbody>${ativas || `<tr><td colspan="5">Nenhuma turma ativa.</td></tr>`}</tbody></table>
+      <table>${cabecalho}<tbody>${ativas || `<tr><td colspan="6">Nenhuma turma ativa.</td></tr>`}</tbody></table>
       <p style="font-size:.8em;color:#888;margin-top:8px;">Clique numa turma para ver solicitações e validar documentos.</p>`;
     document.getElementById("tabela-turmas-admin-arquivadas").innerHTML = `
-      <table>${cabecalho}<tbody>${arquivadas || `<tr><td colspan="5">Nenhuma turma arquivada.</td></tr>`}</tbody></table>`;
+      <table>${cabecalho}<tbody>${arquivadas || `<tr><td colspan="6">Nenhuma turma arquivada.</td></tr>`}</tbody></table>`;
 
     document.querySelectorAll(".linha-turma-admin").forEach(row => {
       row.addEventListener("click", () => { selectedTurmaId = row.dataset.id; renderTurmaDetalhe(); });
@@ -1014,6 +1048,14 @@ function renderAdminTurmas(){
         toast(arquivadaAtualmente ? "Turma reativada" : "Turma arquivada", "sucesso");
       });
     });
+    document.querySelectorAll(".btn-ocultar-turma").forEach(btn => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const ocultaAtualmente = btn.dataset.oculta === "true";
+        await db.collection("turmas").doc(btn.dataset.id).update({ oculta: !ocultaAtualmente });
+        toast(ocultaAtualmente ? "Turma revelada" : "Turma ocultada", "sucesso");
+      });
+    });
   });
   activeUnsubs.push(unsub);
 }
@@ -1022,6 +1064,7 @@ async function handleImportarTurmasLote(){
   const texto = document.getElementById("textarea-turmas-lote").value;
   const linhas = texto.split("\n").map(l => l.trim()).filter(l => l.length > 0);
   if (linhas.length === 0) return toast("Cole ao menos uma linha", "erro");
+  const ocultas = document.getElementById("input-importar-turmas-ocultas").checked;
 
   showLoading();
   const resultados = [];
@@ -1041,8 +1084,8 @@ async function handleImportarTurmasLote(){
     }
     try {
       await criarOuAtualizarConvite(professorNome, professorEmail, "professor");
-      await criarTurmaComCodigoUnico(nomeTurma, professorEmail, professorNome);
-      resultados.push({ nomeTurma, ok: true, motivo: "Criada" });
+      await criarTurmaComCodigoUnico(nomeTurma, professorEmail, professorNome, ocultas);
+      resultados.push({ nomeTurma, ok: true, motivo: ocultas ? "Criada (oculta)" : "Criada" });
     } catch (e){
       resultados.push({ nomeTurma, ok: false, motivo: e.message });
     }
@@ -1107,8 +1150,9 @@ function renderProfessorTurmas(){
     </div>`;
 
   const unsub = db.collection("turmas").where("professorEmail", "==", currentUser.email).onSnapshot(snap => {
-    const ativas = snap.docs.filter(d => d.data().arquivada !== true);
-    const arquivadas = snap.docs.filter(d => d.data().arquivada === true);
+    const visiveis = snap.docs.filter(d => d.data().oculta !== true);
+    const ativas = visiveis.filter(d => d.data().arquivada !== true);
+    const arquivadas = visiveis.filter(d => d.data().arquivada === true);
 
     document.getElementById("grid-turmas-professor").innerHTML =
       ativas.map(cartaoTurma).join("") || "<p>Nenhuma turma foi atribuída a você ainda. Peça ao administrador para criar e vincular uma turma ao seu usuário.</p>";
@@ -1122,13 +1166,13 @@ function renderProfessorTurmas(){
   activeUnsubs.push(unsub);
 }
 
-async function criarTurmaComCodigoUnico(nome, professorEmail, professorNome){
+async function criarTurmaComCodigoUnico(nome, professorEmail, professorNome, oculta = false){
   for (let tentativa = 0; tentativa < 10; tentativa++){
     const codigo = gerarCodigoTurma();
     const existente = await db.collection("turmas").where("codigo", "==", codigo).limit(1).get();
     if (existente.empty){
       const ref = await db.collection("turmas").add({
-        nome, professorEmail, professorNome, codigo, arquivada: false, criadoEm: serverTs(), criadoPor: currentUser.uid
+        nome, professorEmail, professorNome, codigo, arquivada: false, oculta, criadoEm: serverTs(), criadoPor: currentUser.uid
       });
       return ref.id;
     }
@@ -1422,6 +1466,7 @@ function renderAlunoTurmas(){
 
   let alunoMatriculas = [];
   let turmasArquivadasIds = new Set();
+  let turmasOcultasIds = new Set();
   let turmasNomesMap = {};
 
   function renderCardsTurmasAluno(){
@@ -1433,8 +1478,9 @@ function renderAlunoTurmas(){
           ${badge(info)}
         </div>`;
     };
-    const ativas = alunoMatriculas.filter(m => !turmasArquivadasIds.has(m.turmaId));
-    const arquivadas = alunoMatriculas.filter(m => turmasArquivadasIds.has(m.turmaId));
+    const matriculasVisiveis = alunoMatriculas.filter(m => !turmasOcultasIds.has(m.turmaId));
+    const ativas = matriculasVisiveis.filter(m => !turmasArquivadasIds.has(m.turmaId));
+    const arquivadas = matriculasVisiveis.filter(m => turmasArquivadasIds.has(m.turmaId));
 
     document.getElementById("grid-turmas-aluno").innerHTML =
       ativas.map(cartao).join("") || "<p>Você ainda não está em nenhuma turma. Peça o código ao seu professor.</p>";
@@ -1458,6 +1504,7 @@ function renderAlunoTurmas(){
   });
   const unsubTurmas = db.collection("turmas").onSnapshot(snap => {
     turmasArquivadasIds = new Set(snap.docs.filter(d => d.data().arquivada === true).map(d => d.id));
+    turmasOcultasIds = new Set(snap.docs.filter(d => d.data().oculta === true).map(d => d.id));
     turmasNomesMap = {};
     snap.forEach(d => { turmasNomesMap[d.id] = d.data().nome; });
     renderCardsTurmasAluno();
@@ -1469,6 +1516,7 @@ async function solicitarEntradaTurma(codigo){
   const busca = await db.collection("turmas").where("codigo", "==", codigo).limit(1).get();
   if (busca.empty) throw new Error("Código de turma inválido.");
   const turmaDoc = busca.docs[0];
+  if (turmaDoc.data().oculta === true) throw new Error("Código de turma inválido.");
   const turmaId = turmaDoc.id;
   const matriculaRef = db.collection("matriculas").doc(turmaId + "_" + currentUser.email);
   const existente = await matriculaRef.get();

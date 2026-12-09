@@ -936,6 +936,10 @@ function renderAdminTurmas(){
         <div><label>Ocultar por texto no nome (ex: "2027")</label><input type="text" id="input-termo-ocultar" placeholder="Ex: 2027.1"></div>
         <div style="flex:0;"><button class="btn secundario" id="btn-ocultar-por-texto">Ocultar correspondentes</button></div>
       </div>
+      <div class="linha-form">
+        <div><label>Prefixo para as turmas selecionadas (checkbox)</label><input type="text" id="input-prefixo-nome" placeholder="Ex: 2027.1 - "></div>
+        <div style="flex:0;"><button class="btn secundario" id="btn-aplicar-prefixo">Aplicar prefixo às selecionadas</button></div>
+      </div>
       <div class="table-container" id="tabela-turmas-admin-ativas">Carregando...</div>
     </div>
     <div class="card">
@@ -1029,6 +1033,29 @@ function renderAdminTurmas(){
       await batch.commit();
       toast(`${correspondentes.length} turma(s) ocultada(s)`, "sucesso");
       document.getElementById("input-termo-ocultar").value = "";
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  });
+
+  document.getElementById("btn-aplicar-prefixo").addEventListener("click", async () => {
+    const prefixo = document.getElementById("input-prefixo-nome").value.trim();
+    const ids = Array.from(document.querySelectorAll(".checkbox-turma:checked")).map(c => c.dataset.id);
+    if (!prefixo) return toast("Digite o prefixo a aplicar", "erro");
+    if (ids.length === 0) return toast("Selecione ao menos uma turma", "erro");
+    const ok = confirm(`Adicionar "${prefixo}" no início do nome de ${ids.length} turma(s) selecionada(s)?`);
+    if (!ok) return;
+    showLoading();
+    try {
+      const docs = await Promise.all(ids.map(id => db.collection("turmas").doc(id).get()));
+      const batch = db.batch();
+      docs.forEach(doc => {
+        const nomeAtual = doc.data().nome || "";
+        if (!nomeAtual.startsWith(prefixo)) batch.update(doc.ref, { nome: prefixo + nomeAtual });
+      });
+      await batch.commit();
+      toast(`Prefixo aplicado a ${ids.length} turma(s)`, "sucesso");
+      document.getElementById("input-prefixo-nome").value = "";
     } catch (e){
       toast(e.message, "erro");
     } finally { hideLoading(); }

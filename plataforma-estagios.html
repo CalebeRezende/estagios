@@ -930,6 +930,7 @@ function renderAdminTurmas(){
         <div class="btn-group">
           <button class="btn secundario pequeno" id="btn-ocultar-selecionadas">Ocultar selecionadas</button>
           <button class="btn sucesso pequeno" id="btn-mostrar-selecionadas">Mostrar selecionadas</button>
+          <button class="btn perigo pequeno" id="btn-excluir-selecionadas">Excluir selecionadas</button>
         </div>
       </div>
       <div class="linha-form">
@@ -1061,6 +1062,27 @@ function renderAdminTurmas(){
     } finally { hideLoading(); }
   });
 
+  document.getElementById("btn-excluir-selecionadas").addEventListener("click", async () => {
+    const linhas = Array.from(document.querySelectorAll(".checkbox-turma:checked"));
+    if (linhas.length === 0) return toast("Selecione ao menos uma turma", "erro");
+    const ids = linhas.map(c => c.dataset.id);
+    const ok = confirm(`Excluir definitivamente ${ids.length} turma(s) selecionada(s)? Turmas com aluno(s) já matriculado(s) serão puladas automaticamente (use "Arquivar" para essas). Essa ação não pode ser desfeita.`);
+    if (!ok) return;
+    showLoading();
+    try {
+      let excluidas = 0, puladas = 0;
+      for (const id of ids){
+        const matriculasSnap = await db.collection("matriculas").where("turmaId", "==", id).limit(1).get();
+        if (!matriculasSnap.empty){ puladas++; continue; }
+        await db.collection("turmas").doc(id).delete();
+        excluidas++;
+      }
+      toast(`${excluidas} turma(s) excluída(s)${puladas > 0 ? `, ${puladas} pulada(s) por já ter aluno(s)` : ""}`, "sucesso");
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  });
+
   const unsub = db.collection("turmas").orderBy("criadoEm", "desc").onSnapshot(snap => {
     turmasAtivasIds = snap.docs.filter(d => d.data().arquivada !== true).map(d => d.id);
     const linha = doc => {
@@ -1077,6 +1099,7 @@ function renderAdminTurmas(){
           <td class="btn-group">
             <button class="btn ${arquivada ? "sucesso" : "secundario"} pequeno btn-arquivar-turma" data-id="${doc.id}" data-arquivada="${arquivada}">${arquivada ? "Reativar" : "Arquivar"}</button>
             <button class="btn ${oculta ? "sucesso" : "secundario"} pequeno btn-ocultar-turma" data-id="${doc.id}" data-oculta="${oculta}">${oculta ? "Mostrar" : "Ocultar"}</button>
+            <button class="btn perigo pequeno btn-excluir-turma" data-id="${doc.id}" data-nome="${escapeHtml(t.nome)}">Excluir</button>
           </td>
         </tr>`;
     };
@@ -1109,8 +1132,31 @@ function renderAdminTurmas(){
         toast(ocultaAtualmente ? "Turma revelada" : "Turma ocultada", "sucesso");
       });
     });
+    document.querySelectorAll(".btn-excluir-turma").forEach(btn => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        await excluirTurma(btn.dataset.id, btn.dataset.nome);
+      });
+    });
   });
   activeUnsubs.push(unsub);
+}
+
+async function excluirTurma(id, nome){
+  const matriculasSnap = await db.collection("matriculas").where("turmaId", "==", id).limit(1).get();
+  if (!matriculasSnap.empty){
+    toast(`"${nome}" já tem aluno(s) matriculado(s) — use "Arquivar" em vez de excluir, para não perder o histórico.`, "erro");
+    return;
+  }
+  const ok = confirm(`Excluir definitivamente a turma "${nome}"? Essa ação não pode ser desfeita.`);
+  if (!ok) return;
+  showLoading();
+  try {
+    await db.collection("turmas").doc(id).delete();
+    toast("Turma excluída", "sucesso");
+  } catch (e){
+    toast(e.message, "erro");
+  } finally { hideLoading(); }
 }
 
 async function handleImportarTurmasLote(){

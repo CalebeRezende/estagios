@@ -329,8 +329,10 @@ function renderHistoricoHtml(doc){
   const ordenado = historico.sort((a, b) => paraData(a.em) - paraData(b.em));
   const itens = ordenado.slice().reverse().map(h => {
     const rotulo = ROTULO_HISTORICO[h.tipo] || h.tipo;
-    const mensagem = h.mensagem ? `: ${escapeHtml(h.mensagem)}` : "";
-    return `<li style="margin-bottom:4px;"><b>${escapeHtml(rotulo)}</b> por ${escapeHtml(h.por || "—")} em ${formatarData(h.em)}${mensagem}</li>`;
+    const corRotulo = h.tipo === "rejeitado" ? "var(--vermelho)" : h.tipo === "validado" ? "var(--verde)" : "#444";
+    const mensagemHtml = h.mensagem ? `
+        <div style="margin:4px 0 2px;padding:6px 10px;background:#fdecea;border-left:3px solid var(--vermelho);border-radius:6px;color:#c0392b;font-weight:700;">⚠️ ${escapeHtml(h.mensagem)}</div>` : "";
+    return `<li style="margin-bottom:8px;"><b style="color:${corRotulo};">${escapeHtml(rotulo)}</b> por ${escapeHtml(h.por || "—")} em ${formatarData(h.em)}${mensagemHtml}</li>`;
   }).join("");
   return `
     <details style="margin-top:6px;">

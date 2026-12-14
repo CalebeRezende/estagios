@@ -310,16 +310,31 @@ function barraDocumentoHtml(tipo, aceitos, total){
 const ROTULO_HISTORICO = { enviado: "Enviado", validado: "Validado", rejeitado: "Rejeitado" };
 
 function renderHistoricoHtml(doc){
-  if (!doc || !Array.isArray(doc.historico) || doc.historico.length === 0) return "";
-  const itens = doc.historico.slice().reverse().map(h => {
+  if (!doc) return "";
+  const historico = Array.isArray(doc.historico) ? doc.historico.slice() : [];
+  const tiposNoHistorico = new Set(historico.map(h => h.tipo));
+
+  // Reconstrói o "antes" a partir dos campos antigos (documentos enviados/validados
+  // antes do array de histórico existir), evitando duplicar o que já está no array.
+  if (doc.enviadoEm && !tiposNoHistorico.has("enviado")){
+    historico.push({ tipo: "enviado", por: doc.alunoNome, em: doc.enviadoEm });
+  }
+  if (doc.validadoEm && (doc.status === "validado" || doc.status === "rejeitado") && !tiposNoHistorico.has(doc.status)){
+    historico.push({ tipo: doc.status, por: doc.validadoPor, em: doc.validadoEm, mensagem: doc.observacao });
+  }
+  if (historico.length === 0) return "";
+
+  const paraData = em => (em && em.toDate) ? em.toDate() : new Date(em || 0);
+  const formatarData = em => em ? (em.toDate ? fmtData(em) : new Date(em).toLocaleString("pt-BR")) : "—";
+  const ordenado = historico.sort((a, b) => paraData(a.em) - paraData(b.em));
+  const itens = ordenado.slice().reverse().map(h => {
     const rotulo = ROTULO_HISTORICO[h.tipo] || h.tipo;
-    const quando = h.em ? new Date(h.em).toLocaleString("pt-BR") : "—";
     const mensagem = h.mensagem ? `: ${escapeHtml(h.mensagem)}` : "";
-    return `<li style="margin-bottom:4px;"><b>${escapeHtml(rotulo)}</b> por ${escapeHtml(h.por)} em ${quando}${mensagem}</li>`;
+    return `<li style="margin-bottom:4px;"><b>${escapeHtml(rotulo)}</b> por ${escapeHtml(h.por || "—")} em ${formatarData(h.em)}${mensagem}</li>`;
   }).join("");
   return `
     <details style="margin-top:6px;">
-      <summary style="cursor:pointer;font-size:.8em;color:var(--azul);">Histórico (${doc.historico.length})</summary>
+      <summary style="cursor:pointer;font-size:.8em;color:var(--azul);">Histórico (${historico.length})</summary>
       <ul style="margin:6px 0 0;padding-left:18px;font-size:.8em;">${itens}</ul>
     </details>`;
 }

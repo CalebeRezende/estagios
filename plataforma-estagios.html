@@ -332,10 +332,12 @@ function initFirebase(){
 async function onAuthChange(user){
   clearUnsubs();
   selectedTurmaId = null;
+  selectedAlunoEmail = null;
   if (!user){
     currentUser = null;
     document.getElementById("app").classList.add("hidden");
     document.getElementById("tela-login").classList.remove("hidden");
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     return;
   }
   showLoading();
@@ -469,23 +471,60 @@ function tabsForRole(role){
   ];
 }
 
+function construirHash(tabId, extra){
+  let hash = "#" + encodeURIComponent(tabId);
+  if (extra && extra.turmaId) hash += "/turma/" + encodeURIComponent(extra.turmaId);
+  if (extra && extra.alunoEmail) hash += "/aluno/" + encodeURIComponent(extra.alunoEmail);
+  return hash;
+}
+
+function lerHashAtual(){
+  const hash = location.hash.replace(/^#/, "");
+  if (!hash) return null;
+  const partes = hash.split("/");
+  const tabId = decodeURIComponent(partes[0] || "");
+  let turmaId = null, alunoEmail = null;
+  if (partes[1] === "turma") turmaId = decodeURIComponent(partes[2] || "");
+  if (partes[1] === "aluno") alunoEmail = decodeURIComponent(partes[2] || "");
+  return { tabId, turmaId, alunoEmail };
+}
+
+function navegarPara(tabId, extra, opcoes){
+  currentTab = tabId;
+  selectedTurmaId = (extra && extra.turmaId) || null;
+  selectedAlunoEmail = (extra && extra.alunoEmail) || null;
+  const hash = construirHash(tabId, extra);
+  if (opcoes && opcoes.substituir) history.replaceState(null, "", hash);
+  else history.pushState(null, "", hash);
+  document.querySelectorAll("#nav-abas button").forEach(b => b.classList.toggle("ativa", b.dataset.tab === tabId));
+  renderTab(tabId);
+}
+
 function renderNav(){
   const tabs = tabsForRole(currentUser.role);
   const nav = document.getElementById("nav-abas");
   nav.innerHTML = tabs.map(t => `<button data-tab="${t.id}" class="${t.id === currentTab ? "ativa" : ""}">${escapeHtml(t.label)}</button>`).join("");
   nav.querySelectorAll("button").forEach(btn => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => navegarPara(btn.dataset.tab));
   });
-  switchTab(currentTab && tabs.some(t => t.id === currentTab) ? currentTab : tabs[0].id);
+  const estado = lerHashAtual();
+  if (estado && tabs.some(t => t.id === estado.tabId)){
+    navegarPara(estado.tabId, { turmaId: estado.turmaId, alunoEmail: estado.alunoEmail }, { substituir: true });
+  } else {
+    navegarPara(tabs[0].id, null, { substituir: true });
+  }
 }
 
-function switchTab(tabId){
-  currentTab = tabId;
-  selectedTurmaId = null;
-  selectedAlunoEmail = null;
-  document.querySelectorAll("#nav-abas button").forEach(b => b.classList.toggle("ativa", b.dataset.tab === tabId));
-  renderTab(tabId);
-}
+window.addEventListener("popstate", () => {
+  if (!currentUser) return;
+  const estado = lerHashAtual();
+  if (!estado || !tabsForRole(currentUser.role).some(t => t.id === estado.tabId)) return;
+  currentTab = estado.tabId;
+  selectedTurmaId = estado.turmaId;
+  selectedAlunoEmail = estado.alunoEmail;
+  document.querySelectorAll("#nav-abas button").forEach(b => b.classList.toggle("ativa", b.dataset.tab === currentTab));
+  renderTab(currentTab);
+});
 
 function renderTab(tabId){
   clearUnsubs();
@@ -827,7 +866,7 @@ function renderAdminAlunos(){
       </table>
       <p style="font-size:.8em;color:#888;margin-top:8px;">Clique num aluno para ver as turmas e documentos dele.</p>`;
     document.querySelectorAll(".linha-aluno-admin").forEach(row => {
-      row.addEventListener("click", () => { selectedAlunoEmail = row.dataset.email; renderAdminAlunoDetalhe(); });
+      row.addEventListener("click", () => { navegarPara(currentTab, { alunoEmail: row.dataset.email }); });
     });
   });
   activeUnsubs.push(unsub);
@@ -846,7 +885,7 @@ function renderAdminAlunoDetalhe(){
       <div id="turmas-aluno-admin">Carregando...</div>
     </div>`;
 
-  document.getElementById("btn-voltar-alunos").addEventListener("click", () => { selectedAlunoEmail = null; renderAdminAlunos(); });
+  document.getElementById("btn-voltar-alunos").addEventListener("click", () => { navegarPara(currentTab); });
 
   let matriculasAluno = [];
   let documentosAluno = {};
@@ -1118,7 +1157,7 @@ function renderAdminTurmas(){
       <table>${cabecalho}<tbody>${arquivadas || `<tr><td colspan="6">Nenhuma turma arquivada.</td></tr>`}</tbody></table>`;
 
     document.querySelectorAll(".linha-turma-admin").forEach(row => {
-      row.addEventListener("click", () => { selectedTurmaId = row.dataset.id; renderTurmaDetalhe(); });
+      row.addEventListener("click", () => { navegarPara(currentTab, { turmaId: row.dataset.id }); });
     });
     document.querySelectorAll(".btn-arquivar-turma").forEach(btn => {
       btn.addEventListener("click", async (ev) => {
@@ -1264,7 +1303,7 @@ function renderProfessorTurmas(){
       arquivadas.map(cartaoTurma).join("") || "<p>Nenhuma turma arquivada.</p>";
 
     document.querySelectorAll("#grid-turmas-professor .turma-card, #grid-turmas-professor-arquivadas .turma-card").forEach(card => {
-      card.addEventListener("click", () => { selectedTurmaId = card.dataset.id; renderTurmaDetalhe(); });
+      card.addEventListener("click", () => { navegarPara(currentTab, { turmaId: card.dataset.id }); });
     });
   });
   activeUnsubs.push(unsub);
@@ -1285,9 +1324,7 @@ async function criarTurmaComCodigoUnico(nome, professorEmail, professorNome, ocu
 }
 
 function voltarParaListaDeTurmas(){
-  selectedTurmaId = null;
-  if (currentUser.role === "admin") renderAdminTurmas();
-  else renderProfessorTurmas();
+  navegarPara(currentTab);
 }
 
 function renderTurmaDetalhe(){
@@ -1596,8 +1633,7 @@ function renderAlunoTurmas(){
         if (card.dataset.status !== "aprovado"){
           return toast("Aguarde a aprovação do professor para acessar os documentos desta turma.");
         }
-        selectedTurmaId = card.dataset.id;
-        renderAlunoTurmaDetalhe();
+        navegarPara(currentTab, { turmaId: card.dataset.id });
       });
     });
   }
@@ -1646,7 +1682,7 @@ function renderAlunoTurmaDetalhe(){
       <h2>Documentos obrigatórios</h2>
       <div id="lista-documentos-aluno">Carregando...</div>
     </div>`;
-  document.getElementById("btn-voltar-turma-aluno").addEventListener("click", () => { selectedTurmaId = null; renderAlunoTurmas(); });
+  document.getElementById("btn-voltar-turma-aluno").addEventListener("click", () => { navegarPara(currentTab); });
 
   db.collection("turmas").doc(selectedTurmaId).get().then(doc => {
     if (doc.exists){

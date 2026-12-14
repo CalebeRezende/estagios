@@ -307,6 +307,23 @@ function barraDocumentoHtml(tipo, aceitos, total){
     </div>`;
 }
 
+const ROTULO_HISTORICO = { enviado: "Enviado", validado: "Validado", rejeitado: "Rejeitado" };
+
+function renderHistoricoHtml(doc){
+  if (!doc || !Array.isArray(doc.historico) || doc.historico.length === 0) return "";
+  const itens = doc.historico.slice().reverse().map(h => {
+    const rotulo = ROTULO_HISTORICO[h.tipo] || h.tipo;
+    const quando = h.em ? new Date(h.em).toLocaleString("pt-BR") : "—";
+    const mensagem = h.mensagem ? `: ${escapeHtml(h.mensagem)}` : "";
+    return `<li style="margin-bottom:4px;"><b>${escapeHtml(rotulo)}</b> por ${escapeHtml(h.por)} em ${quando}${mensagem}</li>`;
+  }).join("");
+  return `
+    <details style="margin-top:6px;">
+      <summary style="cursor:pointer;font-size:.8em;color:var(--azul);">Histórico (${doc.historico.length})</summary>
+      <ul style="margin:6px 0 0;padding-left:18px;font-size:.8em;">${itens}</ul>
+    </details>`;
+}
+
 function emailValido(email){
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
@@ -904,7 +921,7 @@ function renderAdminAlunoDetalhe(){
         const status = doc ? doc.status : "pendente";
         const infoDoc = STATUS_DOC_INFO[status];
         const link = doc && doc.arquivoURL ? ` <a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo</a>` : "";
-        return `<div class="doc-linha"><div class="doc-nome">${escapeHtml(tipo.nome)}</div><div>${badge(infoDoc)}${link}</div></div>`;
+        return `<div class="doc-linha"><div class="doc-nome">${escapeHtml(tipo.nome)}${renderHistoricoHtml(doc)}</div><div>${badge(infoDoc)}${link}</div></div>`;
       }).join("") : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
       return `
         <div style="border:1px solid #eee;border-radius:10px;padding:16px;margin-bottom:14px;">
@@ -1521,7 +1538,7 @@ function renderMatrizDocumentos(){
         <div style="margin-top:6px;">
           <button class="btn perigo pequeno btn-apagar-documento" data-id="${doc.id}">Apagar</button>
         </div>` : "";
-      return `<td>${badge(info)}${link}${acoesValidacao}${acaoApagar}</td>`;
+      return `<td>${badge(info)}${link}${acoesValidacao}${acaoApagar}${renderHistoricoHtml(doc)}</td>`;
     }).join("");
     return `<tr><td>${escapeHtml(m.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(m.alunoEmail)}</span></td>${celulas}</tr>`;
   }).join("");
@@ -1560,7 +1577,10 @@ async function validarDocumento(documentoId, aprovado){
       status: aprovado ? "validado" : "rejeitado",
       validadoPor: currentUser.name,
       validadoEm: serverTs(),
-      observacao
+      observacao,
+      historico: firebase.firestore.FieldValue.arrayUnion({
+        tipo: aprovado ? "validado" : "rejeitado", por: currentUser.name, em: new Date().toISOString(), mensagem: observacao
+      })
     });
     toast(aprovado ? "Documento validado" : "Documento rejeitado", "sucesso");
   } catch (e){ toast(e.message, "erro"); }
@@ -1726,6 +1746,7 @@ function renderListaDocumentosAluno(){
           ${prazoHtml}
           ${tipo.instrucao ? `<div style="font-size:.8em;color:#777;font-weight:normal;margin-top:6px;max-width:420px;">💡 ${tipo.instrucao}</div>` : ""}
           ${obs}
+          ${renderHistoricoHtml(doc)}
         </div>
         <div>
           ${travado ? "" : `
@@ -1788,7 +1809,8 @@ async function enviarDocumento(tipo, file){
     await db.collection("documentos").doc(docId).set({
       turmaId: selectedTurmaId, alunoEmail: currentUser.email, alunoNome: currentUser.name, tipo,
       status: "enviado", arquivoNome: file.name, arquivoURL: resultado.fileUrl, driveFileId: resultado.fileId || "",
-      enviadoEm: serverTs(), observacao: ""
+      enviadoEm: serverTs(), observacao: "",
+      historico: firebase.firestore.FieldValue.arrayUnion({ tipo: "enviado", por: currentUser.name, em: new Date().toISOString() })
     }, { merge: true });
 
     toast("Documento enviado! Aguardando validação do professor.", "sucesso");

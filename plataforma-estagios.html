@@ -909,6 +909,10 @@ function renderAdminTurmas(){
         <code>Turno&nbsp;&nbsp;Período&nbsp;&nbsp;Nome da disciplina&nbsp;&nbsp;Nome do professor&nbsp;&nbsp;Email do professor</code>
       </div>
       <textarea id="textarea-turmas-lote" rows="8" placeholder="MATUTINO	1º Ano – 1º e 2º Semestres	Práticas Educacionais na 1ª Infância	Elizabeth Sanada Gurgueira	elizabeth@escola.com"></textarea>
+      <div class="linha-form" style="margin-top:10px;">
+        <div><label>Identificador do período (opcional, ex: "2027.1")</label><input type="text" id="input-periodo-lote" placeholder="Ex: 2027.1"></div>
+      </div>
+      <p style="font-size:.8em;color:#888;margin-top:-6px;">Se preenchido, entra automaticamente no início do nome de cada turma importada nessa leva.</p>
       <label style="display:flex;align-items:center;gap:6px;font-weight:normal;margin-top:10px;"><input type="checkbox" id="input-importar-turmas-ocultas" style="width:auto;"> Criar todas ocultas (não aparecem para professor/aluno até eu revelar)</label>
       <button class="btn" id="btn-importar-turmas-lote" style="margin-top:10px;">Importar turmas</button>
       <div id="resultado-import-turmas" style="margin-top:16px;"></div>
@@ -1164,6 +1168,7 @@ async function handleImportarTurmasLote(){
   const linhas = texto.split("\n").map(l => l.trim()).filter(l => l.length > 0);
   if (linhas.length === 0) return toast("Cole ao menos uma linha", "erro");
   const ocultas = document.getElementById("input-importar-turmas-ocultas").checked;
+  const periodoLote = document.getElementById("input-periodo-lote").value.trim();
 
   showLoading();
   const resultados = [];
@@ -1176,7 +1181,7 @@ async function handleImportarTurmasLote(){
     }
     const [turno, periodo, disciplina, professorNome, professorEmailBruto] = campos;
     const professorEmail = professorEmailBruto.toLowerCase();
-    const nomeTurma = `${turno} - ${periodo} - ${disciplina}`;
+    const nomeTurma = (periodoLote ? `${periodoLote} - ` : "") + `${turno} - ${periodo} - ${disciplina}`;
     if (!professorNome || !emailValido(professorEmail)){
       resultados.push({ nomeTurma, ok: false, motivo: "E-mail do professor inválido ou ausente" });
       continue;

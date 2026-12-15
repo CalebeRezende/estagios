@@ -1657,6 +1657,15 @@ function renderMatrizDocumentos(){
   const souAdmin = currentUser.role === "admin";
   const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
   const linhas = aprovados.map(m => {
+    const resultado = m.resultadoFinal || "";
+    const celulaResultado = `
+      <td>
+        <select class="select-resultado-final" data-id="${m.id}">
+          <option value="" ${resultado === "" ? "selected" : ""}>Não definido</option>
+          <option value="aprovado" ${resultado === "aprovado" ? "selected" : ""}>Aprovado</option>
+          <option value="reprovado" ${resultado === "reprovado" ? "selected" : ""}>Reprovado</option>
+        </select>
+      </td>`;
     const celulas = TIPOS_DOCUMENTO.map(tipo => {
       const doc = cacheDocumentos[m.alunoEmail + "_" + tipo.id];
       const status = doc ? doc.status : "pendente";
@@ -1678,13 +1687,13 @@ function renderMatrizDocumentos(){
         </div>` : "";
       return `<td>${badge(info)}${link}${acoesValidacao}${acaoApagar}${renderHistoricoHtml(doc)}${uploadAdmin}</td>`;
     }).join("");
-    return `<tr><td>${escapeHtml(m.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(m.alunoEmail)}</span></td>${celulas}</tr>`;
+    return `<tr><td>${escapeHtml(m.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(m.alunoEmail)}</span></td>${celulaResultado}${celulas}</tr>`;
   }).join("");
 
   container.innerHTML = `
     <table>
-      <thead><tr><th>Aluno</th>${TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
-      <tbody>${linhas || `<tr><td colspan="${TIPOS_DOCUMENTO.length + 1}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
+      <thead><tr><th>Aluno</th><th>Resultado final</th>${TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
+      <tbody>${linhas || `<tr><td colspan="${TIPOS_DOCUMENTO.length + 2}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
     </table>`;
 
   container.querySelectorAll(".btn-validar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, true)));
@@ -1700,12 +1709,22 @@ function renderMatrizDocumentos(){
       enviarDocumentoComoAdmin(selectedTurmaId, alunoEmail, alunoNome, tipo, input.files[0]);
     });
   });
+  container.querySelectorAll(".select-resultado-final").forEach(sel => {
+    sel.addEventListener("change", async () => {
+      try {
+        await db.collection("matriculas").doc(sel.dataset.id).update({ resultadoFinal: sel.value || firebase.firestore.FieldValue.delete() });
+        toast("Resultado final atualizado", "sucesso");
+      } catch (e){
+        toast(e.message, "erro");
+      }
+    });
+  });
 }
 
 function renderGeradorCodigoRevisao(){
   const container = document.getElementById("gerador-codigo-revisao");
   if (!container || currentUser.role !== "admin") return;
-  const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
+  const reprovados = cacheMatriculas.filter(m => m.status === "aprovado" && m.resultadoFinal === "reprovado");
   const linhasCodigos = cacheCodigosRevisao.map(c => `
     <tr>
       <td>${escapeHtml(c.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(c.alunoEmail)}</span></td>
@@ -1718,11 +1737,12 @@ function renderGeradorCodigoRevisao(){
   container.innerHTML = `
     <div class="linha-form">
       <div>
-        <label>Aluno (precisa já estar matriculado e aprovado nesta turma)</label>
+        <label>Aluno (só aparecem alunos marcados como "Reprovado" no resultado final, na tabela abaixo)</label>
         <select id="select-aluno-codigo-revisao">
           <option value="">Selecione...</option>
-          ${aprovados.map(m => `<option value="${escapeHtml(m.alunoEmail)}" data-nome="${escapeHtml(m.alunoNome)}">${escapeHtml(m.alunoNome)} (${escapeHtml(m.alunoEmail)})</option>`).join("")}
+          ${reprovados.map(m => `<option value="${escapeHtml(m.alunoEmail)}" data-nome="${escapeHtml(m.alunoNome)}">${escapeHtml(m.alunoNome)} (${escapeHtml(m.alunoEmail)})</option>`).join("")}
         </select>
+        ${reprovados.length === 0 ? `<p style="font-size:.8em;color:#888;margin-top:4px;">Nenhum aluno marcado como reprovado ainda nesta turma — marque na tabela "Alunos e documentos" abaixo.</p>` : ""}
       </div>
       <div style="flex:0;"><button class="btn" id="btn-gerar-codigo-revisao">Gerar código</button></div>
     </div>

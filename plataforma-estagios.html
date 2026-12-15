@@ -208,13 +208,6 @@ const TIPOS_DOCUMENTO = [
     instrucao: 'Necessário apenas para quem faz estágio fora da cidade de São Paulo (se não for o seu caso, pode deixar sem enviar). Nomeie o arquivo assim: <b>26.2_TC_disciplina_nomedoaluno</b> (no lugar de "disciplina", coloque o nome da disciplina correspondente).' }
 ];
 
-// Revisão de notas: mesma coleção "documentos" dos outros 3, só que disponível
-// mesmo com a turma oculta/arquivada (fica fora de TIPOS_DOCUMENTO de propósito,
-// pra não aparecer na tela normal de envio do aluno nem contar nos painéis/prazos).
-const TIPO_REVISAO_NOTAS = { id: "revisaoNotas", nome: "Revisão de Notas",
-  instrucao: "Documento de requerimento de revisão de notas. Fica disponível mesmo depois do semestre encerrado." };
-const TODOS_TIPOS_DOCUMENTO = [...TIPOS_DOCUMENTO, TIPO_REVISAO_NOTAS];
-
 /* ======================================================================
    2. ESTADO GLOBAL E UTILITÁRIOS
    ====================================================================== */
@@ -508,8 +501,7 @@ function tabsForRole(role){
     { id: "turmas", label: "Minhas Turmas" }
   ];
   return [
-    { id: "turmas-aluno", label: "Minhas Turmas" },
-    { id: "revisao-notas", label: "Revisão de Notas" }
+    { id: "turmas-aluno", label: "Minhas Turmas" }
   ];
 }
 
@@ -578,8 +570,7 @@ function renderTab(tabId){
     "turmas-admin": renderAdminTurmas,
     "ajuda": renderAjuda,
     "turmas": renderProfessorTurmas,
-    "turmas-aluno": renderAlunoTurmas,
-    "revisao-notas": renderAlunoRevisaoNotas
+    "turmas-aluno": renderAlunoTurmas
   };
   (map[tabId] || (() => {}))();
 }
@@ -949,9 +940,8 @@ function renderAdminAlunoDetalhe(){
         const link = doc && doc.arquivoURL ? ` <a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo</a>` : "";
         return `<div class="doc-linha"><div class="doc-nome">${escapeHtml(tipo.nome)}${renderHistoricoHtml(doc)}</div><div>${badge(infoDoc)}${link}</div></div>`;
       };
-      const docRevisao = documentosAluno[m.turmaId + "_revisaoNotas"];
       const linhasDocs = m.status === "aprovado"
-        ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("") + (docRevisao ? linhaDoc(TIPO_REVISAO_NOTAS, docRevisao) : "")
+        ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("")
         : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
       const turmaCompleta = turmasMap[m.turmaId] || {};
       const previewAluno = m.status === "aprovado" ? `
@@ -1211,16 +1201,19 @@ function renderAdminTurmas(){
       const t = doc.data();
       const arquivada = t.arquivada === true;
       const oculta = t.oculta === true;
+      const definitivo = t.arquivadaDefinitivo === true;
+      const botaoDefinitivo = arquivada ? `<button class="btn ${definitivo ? "sucesso" : "perigo"} pequeno btn-arquivar-definitivo" data-id="${doc.id}" data-definitivo="${definitivo}">${definitivo ? "Desfazer definitivo" : "Arquivar definitivo"}</button>` : "";
       return `
         <tr class="linha-turma-admin" data-id="${doc.id}" style="cursor:pointer;">
           <td><input type="checkbox" class="checkbox-turma" data-id="${doc.id}" onclick="event.stopPropagation()"></td>
-          <td>${escapeHtml(t.nome)} ${oculta ? badge({ label: "Oculta", cor: "#7f8c8d" }) : ""}</td>
+          <td>${escapeHtml(t.nome)} ${oculta ? badge({ label: "Oculta", cor: "#7f8c8d" }) : ""} ${definitivo ? badge({ label: "Definitivo", cor: "#34495e" }) : ""}</td>
           <td>${escapeHtml(t.professorNome)}</td>
           <td><span class="codigo">${escapeHtml(t.codigo)}</span></td>
           <td>${fmtData(t.criadoEm)}</td>
           <td class="btn-group">
             <button class="btn ${arquivada ? "sucesso" : "secundario"} pequeno btn-arquivar-turma" data-id="${doc.id}" data-arquivada="${arquivada}">${arquivada ? "Reativar" : "Arquivar"}</button>
             <button class="btn ${oculta ? "sucesso" : "secundario"} pequeno btn-ocultar-turma" data-id="${doc.id}" data-oculta="${oculta}">${oculta ? "Mostrar" : "Ocultar"}</button>
+            ${botaoDefinitivo}
             <button class="btn perigo pequeno btn-excluir-turma" data-id="${doc.id}" data-nome="${escapeHtml(t.nome)}">Excluir</button>
           </td>
         </tr>`;
@@ -1252,6 +1245,18 @@ function renderAdminTurmas(){
         const ocultaAtualmente = btn.dataset.oculta === "true";
         await db.collection("turmas").doc(btn.dataset.id).update({ oculta: !ocultaAtualmente });
         toast(ocultaAtualmente ? "Turma revelada" : "Turma ocultada", "sucesso");
+      });
+    });
+    document.querySelectorAll(".btn-arquivar-definitivo").forEach(btn => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const definitivoAtualmente = btn.dataset.definitivo === "true";
+        const ok = confirm(definitivoAtualmente
+          ? "Desfazer o arquivamento definitivo dessa turma? Ela volta a aparecer para professor/aluno caso ainda tenha pendência de Ficha ou Termo de Compromisso."
+          : "Arquivar DEFINITIVAMENTE essa turma? Ela deixa de aparecer para professor e aluno mesmo que ainda tenha documentos pendentes. Use isso só quando tiver certeza de que não vai cobrar mais ninguém dessa turma.");
+        if (!ok) return;
+        await db.collection("turmas").doc(btn.dataset.id).update({ arquivadaDefinitivo: !definitivoAtualmente });
+        toast(definitivoAtualmente ? "Arquivamento definitivo desfeito" : "Turma arquivada definitivamente", "sucesso");
       });
     });
     document.querySelectorAll(".btn-excluir-turma").forEach(btn => {
@@ -1356,6 +1361,26 @@ function cartaoTurma(doc){
     </div>`;
 }
 
+// Uma turma arquivada (mas não arquivada DEFINITIVAMENTE) só continua
+// aparecendo para o professor enquanto algum aluno aprovado ainda tiver
+// Ficha de Estágio e/ou Termo de Compromisso não validado (pendente, enviado
+// ou rejeitado). Assim que todo mundo estiver com os dois validados, a turma
+// some da lista do professor sozinha — sem precisar de ação do admin.
+async function turmaTemPendencia(turmaId){
+  const matriculasSnap = await db.collection("matriculas").where("turmaId", "==", turmaId).where("status", "==", "aprovado").get();
+  if (matriculasSnap.empty) return false;
+  const documentosSnap = await db.collection("documentos").where("turmaId", "==", turmaId).where("tipo", "in", ["ficha", "contrato"]).get();
+  const statusPorAlunoTipo = {};
+  documentosSnap.forEach(d => {
+    const doc = d.data();
+    statusPorAlunoTipo[doc.alunoEmail + "_" + doc.tipo] = doc.status;
+  });
+  return matriculasSnap.docs.some(m => {
+    const email = m.data().alunoEmail;
+    return statusPorAlunoTipo[email + "_ficha"] !== "validado" || statusPorAlunoTipo[email + "_contrato"] !== "validado";
+  });
+}
+
 function renderProfessorTurmas(){
   if (selectedTurmaId) return renderTurmaDetalhe();
   const conteudo = document.getElementById("conteudo");
@@ -1367,19 +1392,27 @@ function renderProfessorTurmas(){
     <div class="card">
       <details>
         <summary style="cursor:pointer;font-weight:600;color:var(--azul-escuro);">Semestres anteriores</summary>
+        <p style="font-size:.85em;color:#777;margin-top:10px;">Só aparecem aqui as turmas arquivadas que ainda têm algum aluno com Ficha de Estágio ou Termo de Compromisso pendente.</p>
         <div class="grid-cards" id="grid-turmas-professor-arquivadas" style="margin-top:14px;">Carregando...</div>
       </details>
     </div>`;
 
-  const unsub = db.collection("turmas").where("professorEmail", "==", currentUser.email).onSnapshot(snap => {
+  const unsub = db.collection("turmas").where("professorEmail", "==", currentUser.email).onSnapshot(async snap => {
     const visiveis = snap.docs.filter(d => d.data().oculta !== true);
     const ativas = visiveis.filter(d => d.data().arquivada !== true);
-    const arquivadas = visiveis.filter(d => d.data().arquivada === true);
+    const arquivadasCandidatas = visiveis.filter(d => d.data().arquivada === true && d.data().arquivadaDefinitivo !== true);
 
-    document.getElementById("grid-turmas-professor").innerHTML =
+    const comPendencia = await Promise.all(arquivadasCandidatas.map(d => turmaTemPendencia(d.id)));
+    const arquivadas = arquivadasCandidatas.filter((d, i) => comPendencia[i]);
+
+    const gridAtivas = document.getElementById("grid-turmas-professor");
+    const gridArquivadas = document.getElementById("grid-turmas-professor-arquivadas");
+    if (!gridAtivas || !gridArquivadas) return; // usuário já saiu dessa aba
+
+    gridAtivas.innerHTML =
       ativas.map(cartaoTurma).join("") || "<p>Nenhuma turma foi atribuída a você ainda. Peça ao administrador para criar e vincular uma turma ao seu usuário.</p>";
-    document.getElementById("grid-turmas-professor-arquivadas").innerHTML =
-      arquivadas.map(cartaoTurma).join("") || "<p>Nenhuma turma arquivada.</p>";
+    gridArquivadas.innerHTML =
+      arquivadas.map(cartaoTurma).join("") || "<p>Nenhuma turma arquivada com pendências no momento.</p>";
 
     document.querySelectorAll("#grid-turmas-professor .turma-card, #grid-turmas-professor-arquivadas .turma-card").forEach(card => {
       card.addEventListener("click", () => { navegarPara(currentTab, { turmaId: card.dataset.id }); });
@@ -1394,7 +1427,7 @@ async function criarTurmaComCodigoUnico(nome, professorEmail, professorNome, ocu
     const existente = await db.collection("turmas").where("codigo", "==", codigo).limit(1).get();
     if (existente.empty){
       const ref = await db.collection("turmas").add({
-        nome, professorEmail, professorNome, codigo, arquivada: false, oculta, criadoEm: serverTs(), criadoPor: currentUser.uid
+        nome, professorEmail, professorNome, codigo, arquivada: false, arquivadaDefinitivo: false, oculta, criadoEm: serverTs(), criadoPor: currentUser.uid
       });
       return ref.id;
     }
@@ -1587,7 +1620,7 @@ function renderMatrizDocumentos(){
   const souAdmin = currentUser.role === "admin";
   const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
   const linhas = aprovados.map(m => {
-    const celulas = TODOS_TIPOS_DOCUMENTO.map(tipo => {
+    const celulas = TIPOS_DOCUMENTO.map(tipo => {
       const doc = cacheDocumentos[m.alunoEmail + "_" + tipo.id];
       const status = doc ? doc.status : "pendente";
       const info = STATUS_DOC_INFO[status];
@@ -1613,8 +1646,8 @@ function renderMatrizDocumentos(){
 
   container.innerHTML = `
     <table>
-      <thead><tr><th>Aluno</th>${TODOS_TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
-      <tbody>${linhas || `<tr><td colspan="${TODOS_TIPOS_DOCUMENTO.length + 1}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
+      <thead><tr><th>Aluno</th>${TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
+      <tbody>${linhas || `<tr><td colspan="${TIPOS_DOCUMENTO.length + 1}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
     </table>`;
 
   container.querySelectorAll(".btn-validar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, true)));
@@ -1706,7 +1739,9 @@ function renderAlunoTurmas(){
   let alunoMatriculas = [];
   let turmasArquivadasIds = new Set();
   let turmasOcultasIds = new Set();
+  let turmasDefinitivoIds = new Set();
   let turmasNomesMap = {};
+  let meusDocsFichaContrato = {}; // turmaId -> { ficha: status, contrato: status }
 
   function renderCardsTurmasAluno(){
     const cartao = m => {
@@ -1717,14 +1752,25 @@ function renderAlunoTurmas(){
           ${badge(info)}
         </div>`;
     };
-    const matriculasVisiveis = alunoMatriculas.filter(m => !turmasOcultasIds.has(m.turmaId));
+    // Turma arquivada: só continua aparecendo pro aluno enquanto ELE ainda tiver
+    // Ficha de Estágio e/ou Termo de Compromisso pendente (não validado). Arquivada
+    // definitivamente some sempre, mesmo com pendência.
+    const matriculasVisiveis = alunoMatriculas.filter(m => {
+      if (turmasOcultasIds.has(m.turmaId)) return false;
+      if (turmasArquivadasIds.has(m.turmaId)){
+        if (turmasDefinitivoIds.has(m.turmaId)) return false;
+        const meusDocs = meusDocsFichaContrato[m.turmaId] || {};
+        return meusDocs.ficha !== "validado" || meusDocs.contrato !== "validado";
+      }
+      return true;
+    });
     const ativas = matriculasVisiveis.filter(m => !turmasArquivadasIds.has(m.turmaId));
     const arquivadas = matriculasVisiveis.filter(m => turmasArquivadasIds.has(m.turmaId));
 
     document.getElementById("grid-turmas-aluno").innerHTML =
       ativas.map(cartao).join("") || "<p>Você ainda não está em nenhuma turma. Peça o código ao seu professor.</p>";
     document.getElementById("grid-turmas-aluno-arquivadas").innerHTML =
-      arquivadas.map(cartao).join("") || "<p>Nenhuma turma arquivada.</p>";
+      arquivadas.map(cartao).join("") || "<p>Nenhuma turma arquivada com pendências.</p>";
 
     document.querySelectorAll("#grid-turmas-aluno .turma-card, #grid-turmas-aluno-arquivadas .turma-card").forEach(card => {
       card.addEventListener("click", () => {
@@ -1743,11 +1789,24 @@ function renderAlunoTurmas(){
   const unsubTurmas = db.collection("turmas").onSnapshot(snap => {
     turmasArquivadasIds = new Set(snap.docs.filter(d => d.data().arquivada === true).map(d => d.id));
     turmasOcultasIds = new Set(snap.docs.filter(d => d.data().oculta === true).map(d => d.id));
+    turmasDefinitivoIds = new Set(snap.docs.filter(d => d.data().arquivadaDefinitivo === true).map(d => d.id));
     turmasNomesMap = {};
     snap.forEach(d => { turmasNomesMap[d.id] = d.data().nome; });
     renderCardsTurmasAluno();
   });
-  activeUnsubs.push(unsubMat, unsubTurmas);
+  const unsubMeusDocs = db.collection("documentos")
+    .where("alunoEmail", "==", currentUser.email)
+    .where("tipo", "in", ["ficha", "contrato"])
+    .onSnapshot(snap => {
+      meusDocsFichaContrato = {};
+      snap.forEach(d => {
+        const doc = d.data();
+        if (!meusDocsFichaContrato[doc.turmaId]) meusDocsFichaContrato[doc.turmaId] = {};
+        meusDocsFichaContrato[doc.turmaId][doc.tipo] = doc.status;
+      });
+      renderCardsTurmasAluno();
+    });
+  activeUnsubs.push(unsubMat, unsubTurmas, unsubMeusDocs);
 }
 
 async function solicitarEntradaTurma(codigo){
@@ -1903,7 +1962,7 @@ async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, fi
   if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
     return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
   }
-  const ok = confirm(`Enviar este arquivo como "${TODOS_TIPOS_DOCUMENTO.find(t => t.id === tipo).nome}" em nome de ${alunoNome}?`);
+  const ok = confirm(`Enviar este arquivo como "${TIPOS_DOCUMENTO.find(t => t.id === tipo).nome}" em nome de ${alunoNome}?`);
   if (!ok) return;
   showLoading();
   try {
@@ -1925,99 +1984,6 @@ async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, fi
   } catch (e){
     console.error(e);
     toast("Erro ao enviar documento: " + e.message, "erro");
-  } finally { hideLoading(); }
-}
-
-function renderAlunoRevisaoNotas(){
-  const conteudo = document.getElementById("conteudo");
-  conteudo.innerHTML = `
-    <div class="card">
-      <h2>Revisão de Notas</h2>
-      <p style="font-size:.85em;color:#777;">Disponível para qualquer turma em que você já foi aprovado, mesmo depois do semestre encerrado ou da disciplina ter sido arquivada/ocultada.</p>
-      <div id="lista-revisao-notas">Carregando...</div>
-    </div>`;
-
-  let matriculasAprovadas = [];
-  let documentosRevisao = {};
-
-  function render(){
-    const container = document.getElementById("lista-revisao-notas");
-    if (!container) return;
-    if (matriculasAprovadas.length === 0){
-      container.innerHTML = "<p>Você ainda não foi aprovado em nenhuma turma.</p>";
-      return;
-    }
-    container.innerHTML = matriculasAprovadas.map(m => {
-      const doc = documentosRevisao[m.turmaId];
-      const status = doc ? doc.status : "pendente";
-      const info = STATUS_DOC_INFO[status];
-      const travado = status === "validado";
-      const link = doc && doc.arquivoURL ? `<a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo enviado</a>` : "";
-      const obs = (status === "rejeitado" && doc && doc.observacao) ? `<div class="aviso" style="margin-top:8px;">Motivo da rejeição: ${escapeHtml(doc.observacao)}</div>` : "";
-      return `
-        <div class="doc-linha">
-          <div class="doc-nome">${escapeHtml(m.turmaNome)}<br>${badge(info)} ${link}
-            ${obs}
-            ${renderHistoricoHtml(doc)}
-          </div>
-          <div>
-            ${travado ? "" : `
-              <input type="file" data-turma="${escapeHtml(m.turmaId)}" class="input-upload-revisao" style="max-width:220px;display:inline-block;">
-              <button class="btn pequeno btn-enviar-revisao" data-turma="${escapeHtml(m.turmaId)}" data-turma-nome="${escapeHtml(m.turmaNome)}">Enviar</button>
-            `}
-          </div>
-        </div>`;
-    }).join("");
-
-    container.querySelectorAll(".btn-enviar-revisao").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const turmaId = btn.dataset.turma;
-        const turmaNome = btn.dataset.turmaNome;
-        const input = container.querySelector(`.input-upload-revisao[data-turma="${CSS.escape(turmaId)}"]`);
-        if (!input.files[0]) return toast("Selecione um arquivo primeiro", "erro");
-        enviarRevisaoNotas(turmaId, turmaNome, input.files[0]);
-      });
-    });
-  }
-
-  // Sem filtrar por turma oculta/arquivada de propósito: revisão de notas
-  // precisa continuar acessível mesmo depois do semestre encerrado.
-  const unsubMat = db.collection("matriculas")
-    .where("alunoEmail", "==", currentUser.email)
-    .where("status", "==", "aprovado")
-    .onSnapshot(snap => {
-      matriculasAprovadas = snap.docs.map(d => d.data());
-      render();
-    });
-  const unsubDocs = db.collection("documentos")
-    .where("alunoEmail", "==", currentUser.email)
-    .where("tipo", "==", "revisaoNotas")
-    .onSnapshot(snap => {
-      documentosRevisao = {};
-      snap.forEach(d => { const doc = d.data(); documentosRevisao[doc.turmaId] = { id: d.id, ...doc }; });
-      render();
-    });
-  activeUnsubs.push(unsubMat, unsubDocs);
-}
-
-async function enviarRevisaoNotas(turmaId, turmaNome, file){
-  if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
-    return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
-  }
-  showLoading();
-  try {
-    const resultado = await enviarArquivoParaDrive(file, { tipo: "revisaoNotas", turmaNome, alunoNome: currentUser.name });
-    const docId = `${turmaId}_${currentUser.email}_revisaoNotas`;
-    await db.collection("documentos").doc(docId).set({
-      turmaId, alunoEmail: currentUser.email, alunoNome: currentUser.name, tipo: "revisaoNotas",
-      status: "enviado", arquivoNome: file.name, arquivoURL: resultado.fileUrl, driveFileId: resultado.fileId || "",
-      enviadoEm: serverTs(), observacao: "",
-      historico: firebase.firestore.FieldValue.arrayUnion({ tipo: "enviado", por: currentUser.name, em: new Date().toISOString() })
-    }, { merge: true });
-    toast("Pedido de revisão enviado! Aguardando retorno do professor.", "sucesso");
-  } catch (e){
-    console.error(e);
-    toast("Erro ao enviar: " + e.message, "erro");
   } finally { hideLoading(); }
 }
 

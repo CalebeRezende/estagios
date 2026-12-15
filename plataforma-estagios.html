@@ -208,6 +208,13 @@ const TIPOS_DOCUMENTO = [
     instrucao: 'Necessário apenas para quem faz estágio fora da cidade de São Paulo (se não for o seu caso, pode deixar sem enviar). Nomeie o arquivo assim: <b>26.2_TC_disciplina_nomedoaluno</b> (no lugar de "disciplina", coloque o nome da disciplina correspondente).' }
 ];
 
+// Revisão de notas: mesma coleção "documentos" dos outros 3, só que disponível
+// mesmo com a turma oculta/arquivada (fica fora de TIPOS_DOCUMENTO de propósito,
+// pra não aparecer na tela normal de envio do aluno nem contar nos painéis/prazos).
+const TIPO_REVISAO_NOTAS = { id: "revisaoNotas", nome: "Revisão de Notas",
+  instrucao: "Documento de requerimento de revisão de notas. Fica disponível mesmo depois do semestre encerrado." };
+const TODOS_TIPOS_DOCUMENTO = [...TIPOS_DOCUMENTO, TIPO_REVISAO_NOTAS];
+
 /* ======================================================================
    2. ESTADO GLOBAL E UTILITÁRIOS
    ====================================================================== */
@@ -501,7 +508,8 @@ function tabsForRole(role){
     { id: "turmas", label: "Minhas Turmas" }
   ];
   return [
-    { id: "turmas-aluno", label: "Minhas Turmas" }
+    { id: "turmas-aluno", label: "Minhas Turmas" },
+    { id: "revisao-notas", label: "Revisão de Notas" }
   ];
 }
 
@@ -570,7 +578,8 @@ function renderTab(tabId){
     "turmas-admin": renderAdminTurmas,
     "ajuda": renderAjuda,
     "turmas": renderProfessorTurmas,
-    "turmas-aluno": renderAlunoTurmas
+    "turmas-aluno": renderAlunoTurmas,
+    "revisao-notas": renderAlunoRevisaoNotas
   };
   (map[tabId] || (() => {}))();
 }
@@ -933,13 +942,16 @@ function renderAdminAlunoDetalhe(){
     }
     container.innerHTML = matriculasAluno.map(m => {
       const infoMat = STATUS_MATRICULA_INFO[m.status];
-      const linhasDocs = m.status === "aprovado" ? TIPOS_DOCUMENTO.map(tipo => {
-        const doc = documentosAluno[m.turmaId + "_" + tipo.id];
+      const linhaDoc = (tipo, doc) => {
         const status = doc ? doc.status : "pendente";
         const infoDoc = STATUS_DOC_INFO[status];
         const link = doc && doc.arquivoURL ? ` <a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo</a>` : "";
         return `<div class="doc-linha"><div class="doc-nome">${escapeHtml(tipo.nome)}${renderHistoricoHtml(doc)}</div><div>${badge(infoDoc)}${link}</div></div>`;
-      }).join("") : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
+      };
+      const docRevisao = documentosAluno[m.turmaId + "_revisaoNotas"];
+      const linhasDocs = m.status === "aprovado"
+        ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("") + (docRevisao ? linhaDoc(TIPO_REVISAO_NOTAS, docRevisao) : "")
+        : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
       return `
         <div style="border:1px solid #eee;border-radius:10px;padding:16px;margin-bottom:14px;">
           <div class="secao-titulo"><h3 style="margin:0;">${escapeHtml(m.turmaNome)}</h3>${badge(infoMat)}</div>
@@ -1542,7 +1554,7 @@ function renderMatrizDocumentos(){
   const souAdmin = currentUser.role === "admin";
   const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
   const linhas = aprovados.map(m => {
-    const celulas = TIPOS_DOCUMENTO.map(tipo => {
+    const celulas = TODOS_TIPOS_DOCUMENTO.map(tipo => {
       const doc = cacheDocumentos[m.alunoEmail + "_" + tipo.id];
       const status = doc ? doc.status : "pendente";
       const info = STATUS_DOC_INFO[status];
@@ -1568,8 +1580,8 @@ function renderMatrizDocumentos(){
 
   container.innerHTML = `
     <table>
-      <thead><tr><th>Aluno</th>${TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
-      <tbody>${linhas || `<tr><td colspan="${TIPOS_DOCUMENTO.length + 1}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
+      <thead><tr><th>Aluno</th>${TODOS_TIPOS_DOCUMENTO.map(t => `<th>${escapeHtml(t.nome)}</th>`).join("")}</tr></thead>
+      <tbody>${linhas || `<tr><td colspan="${TODOS_TIPOS_DOCUMENTO.length + 1}">Nenhum aluno matriculado ainda.</td></tr>`}</tbody>
     </table>`;
 
   container.querySelectorAll(".btn-validar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, true)));
@@ -1858,7 +1870,7 @@ async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, fi
   if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
     return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
   }
-  const ok = confirm(`Enviar este arquivo como "${TIPOS_DOCUMENTO.find(t => t.id === tipo).nome}" em nome de ${alunoNome}?`);
+  const ok = confirm(`Enviar este arquivo como "${TODOS_TIPOS_DOCUMENTO.find(t => t.id === tipo).nome}" em nome de ${alunoNome}?`);
   if (!ok) return;
   showLoading();
   try {
@@ -1880,6 +1892,99 @@ async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, fi
   } catch (e){
     console.error(e);
     toast("Erro ao enviar documento: " + e.message, "erro");
+  } finally { hideLoading(); }
+}
+
+function renderAlunoRevisaoNotas(){
+  const conteudo = document.getElementById("conteudo");
+  conteudo.innerHTML = `
+    <div class="card">
+      <h2>Revisão de Notas</h2>
+      <p style="font-size:.85em;color:#777;">Disponível para qualquer turma em que você já foi aprovado, mesmo depois do semestre encerrado ou da disciplina ter sido arquivada/ocultada.</p>
+      <div id="lista-revisao-notas">Carregando...</div>
+    </div>`;
+
+  let matriculasAprovadas = [];
+  let documentosRevisao = {};
+
+  function render(){
+    const container = document.getElementById("lista-revisao-notas");
+    if (!container) return;
+    if (matriculasAprovadas.length === 0){
+      container.innerHTML = "<p>Você ainda não foi aprovado em nenhuma turma.</p>";
+      return;
+    }
+    container.innerHTML = matriculasAprovadas.map(m => {
+      const doc = documentosRevisao[m.turmaId];
+      const status = doc ? doc.status : "pendente";
+      const info = STATUS_DOC_INFO[status];
+      const travado = status === "validado";
+      const link = doc && doc.arquivoURL ? `<a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo enviado</a>` : "";
+      const obs = (status === "rejeitado" && doc && doc.observacao) ? `<div class="aviso" style="margin-top:8px;">Motivo da rejeição: ${escapeHtml(doc.observacao)}</div>` : "";
+      return `
+        <div class="doc-linha">
+          <div class="doc-nome">${escapeHtml(m.turmaNome)}<br>${badge(info)} ${link}
+            ${obs}
+            ${renderHistoricoHtml(doc)}
+          </div>
+          <div>
+            ${travado ? "" : `
+              <input type="file" data-turma="${escapeHtml(m.turmaId)}" class="input-upload-revisao" style="max-width:220px;display:inline-block;">
+              <button class="btn pequeno btn-enviar-revisao" data-turma="${escapeHtml(m.turmaId)}" data-turma-nome="${escapeHtml(m.turmaNome)}">Enviar</button>
+            `}
+          </div>
+        </div>`;
+    }).join("");
+
+    container.querySelectorAll(".btn-enviar-revisao").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const turmaId = btn.dataset.turma;
+        const turmaNome = btn.dataset.turmaNome;
+        const input = container.querySelector(`.input-upload-revisao[data-turma="${CSS.escape(turmaId)}"]`);
+        if (!input.files[0]) return toast("Selecione um arquivo primeiro", "erro");
+        enviarRevisaoNotas(turmaId, turmaNome, input.files[0]);
+      });
+    });
+  }
+
+  // Sem filtrar por turma oculta/arquivada de propósito: revisão de notas
+  // precisa continuar acessível mesmo depois do semestre encerrado.
+  const unsubMat = db.collection("matriculas")
+    .where("alunoEmail", "==", currentUser.email)
+    .where("status", "==", "aprovado")
+    .onSnapshot(snap => {
+      matriculasAprovadas = snap.docs.map(d => d.data());
+      render();
+    });
+  const unsubDocs = db.collection("documentos")
+    .where("alunoEmail", "==", currentUser.email)
+    .where("tipo", "==", "revisaoNotas")
+    .onSnapshot(snap => {
+      documentosRevisao = {};
+      snap.forEach(d => { const doc = d.data(); documentosRevisao[doc.turmaId] = { id: d.id, ...doc }; });
+      render();
+    });
+  activeUnsubs.push(unsubMat, unsubDocs);
+}
+
+async function enviarRevisaoNotas(turmaId, turmaNome, file){
+  if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
+    return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
+  }
+  showLoading();
+  try {
+    const resultado = await enviarArquivoParaDrive(file, { tipo: "revisaoNotas", turmaNome, alunoNome: currentUser.name });
+    const docId = `${turmaId}_${currentUser.email}_revisaoNotas`;
+    await db.collection("documentos").doc(docId).set({
+      turmaId, alunoEmail: currentUser.email, alunoNome: currentUser.name, tipo: "revisaoNotas",
+      status: "enviado", arquivoNome: file.name, arquivoURL: resultado.fileUrl, driveFileId: resultado.fileId || "",
+      enviadoEm: serverTs(), observacao: "",
+      historico: firebase.firestore.FieldValue.arrayUnion({ tipo: "enviado", por: currentUser.name, em: new Date().toISOString() })
+    }, { merge: true });
+    toast("Pedido de revisão enviado! Aguardando retorno do professor.", "sucesso");
+  } catch (e){
+    console.error(e);
+    toast("Erro ao enviar: " + e.message, "erro");
   } finally { hideLoading(); }
 }
 

@@ -1605,6 +1605,14 @@ service cloud.firestore {
       allow delete: if souProfessor() || souAdmin();
     }
 
+    // código de revisão de notas: só o admin gera (ligado a um aluno específico),
+    // o próprio aluno (ou admin) marca como usado quando digita o código.
+    match /codigosRevisao/{codigoId} {
+      allow read: if estouAtivo();
+      allow create, delete: if souAdmin();
+      allow update: if estouAtivo() && (souAdmin() || resource.data.alunoEmail == meuEmail());
+    }
+
     // ---------- Portal de Campos de Estágio ----------
 
     // lista pública de disciplinas (aparece antes do login)

@@ -223,6 +223,7 @@ let selectedAlunoEmail = null;
 let cacheTurma = null;
 let cacheMatriculas = [];
 let cacheDocumentos = {}; // chave `${emailLower}_${tipo}` -> doc
+let cacheCodigosRevisao = []; // códigos de revisão de notas da turma aberta
 
 function isFirebaseConfigured(){
   return firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("COLE_AQUI");
@@ -940,8 +941,9 @@ function renderAdminAlunoDetalhe(){
         const link = doc && doc.arquivoURL ? ` <a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo</a>` : "";
         return `<div class="doc-linha"><div class="doc-nome">${escapeHtml(tipo.nome)}${renderHistoricoHtml(doc)}</div><div>${badge(infoDoc)}${link}</div></div>`;
       };
+      const docRevisao = documentosAluno[m.turmaId + "_revisaoNotas"];
       const linhasDocs = m.status === "aprovado"
-        ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("")
+        ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("") + (docRevisao ? linhaDoc({ nome: "Revisão de Notas" }, docRevisao) : "")
         : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
       const turmaCompleta = turmasMap[m.turmaId] || {};
       const previewAluno = m.status === "aprovado" ? `
@@ -1435,6 +1437,22 @@ async function criarTurmaComCodigoUnico(nome, professorEmail, professorNome, ocu
   throw new Error("Não foi possível gerar um código único para a turma. Tente novamente.");
 }
 
+async function gerarCodigoRevisaoNotas(turma, alunoEmail, alunoNome){
+  for (let tentativa = 0; tentativa < 10; tentativa++){
+    const codigo = gerarCodigoTurma();
+    const existente = await db.collection("codigosRevisao").where("codigo", "==", codigo).limit(1).get();
+    if (existente.empty){
+      await db.collection("codigosRevisao").add({
+        codigo, turmaId: selectedTurmaId, turmaNome: turma.nome,
+        professorEmail: turma.professorEmail, professorNome: turma.professorNome,
+        alunoEmail, alunoNome, usado: false, criadoEm: serverTs(), criadoPor: currentUser.uid
+      });
+      return codigo;
+    }
+  }
+  throw new Error("Não foi possível gerar um código único. Tente novamente.");
+}
+
 function voltarParaListaDeTurmas(){
   navegarPara(currentTab);
 }
@@ -1457,6 +1475,17 @@ function renderTurmaDetalhe(){
     <div class="card">
       <h2>Alunos e documentos</h2>
       <div class="table-container" id="tabela-documentos">Carregando...</div>
+    </div>
+    ${currentUser.role === "admin" ? `
+    <div class="card">
+      <h2>Códigos de revisão de notas</h2>
+      <p style="font-size:.85em;color:#777;">Gere um código de uso único para um aluno específico (ex: ex-aluno pedindo revisão de notas). Repasse o código a ele por fora da plataforma — só com ele e a aprovação do professor o documento é aceito.</p>
+      <div id="gerador-codigo-revisao">Carregando...</div>
+    </div>` : ""}
+    <div class="card">
+      <h2>Pedidos de revisão de notas</h2>
+      <p style="font-size:.85em;color:#777;">Aparecem aqui só depois que o aluno usar o código recebido.</p>
+      <div class="table-container" id="tabela-pedidos-revisao">Carregando...</div>
     </div>`;
 
   document.getElementById("btn-voltar-turma").addEventListener("click", voltarParaListaDeTurmas);
@@ -1512,20 +1541,28 @@ function renderTurmaDetalhe(){
 
   cacheMatriculas = [];
   cacheDocumentos = {};
+  cacheCodigosRevisao = [];
 
   const unsubMat = db.collection("matriculas").where("turmaId", "==", selectedTurmaId).onSnapshot(snap => {
     cacheMatriculas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     renderSolicitacoesPendentes();
     renderMatrizDocumentos();
     renderVisaoGeralEntregas();
+    renderGeradorCodigoRevisao();
   });
   const unsubDocs = db.collection("documentos").where("turmaId", "==", selectedTurmaId).onSnapshot(snap => {
     cacheDocumentos = {};
     snap.forEach(d => { const doc = d.data(); cacheDocumentos[doc.alunoEmail + "_" + doc.tipo] = { id: d.id, ...doc }; });
     renderMatrizDocumentos();
     renderVisaoGeralEntregas();
+    renderPedidosRevisaoNotas();
   });
-  activeUnsubs.push(unsubMat, unsubDocs);
+  const unsubCodigosRevisao = db.collection("codigosRevisao").where("turmaId", "==", selectedTurmaId).onSnapshot(snap => {
+    cacheCodigosRevisao = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderGeradorCodigoRevisao();
+    renderPedidosRevisaoNotas();
+  });
+  activeUnsubs.push(unsubMat, unsubDocs, unsubCodigosRevisao);
 }
 
 function renderVisaoGeralEntregas(){
@@ -1665,6 +1702,104 @@ function renderMatrizDocumentos(){
   });
 }
 
+function renderGeradorCodigoRevisao(){
+  const container = document.getElementById("gerador-codigo-revisao");
+  if (!container || currentUser.role !== "admin") return;
+  const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
+  const linhasCodigos = cacheCodigosRevisao.map(c => `
+    <tr>
+      <td>${escapeHtml(c.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(c.alunoEmail)}</span></td>
+      <td><span class="codigo">${escapeHtml(c.codigo)}</span></td>
+      <td>${c.usado === true ? badge({ label: "Usado", cor: "#27ae60" }) : badge({ label: "Aguardando aluno", cor: "#f39c12" })}</td>
+      <td>${fmtData(c.criadoEm)}</td>
+      <td>${c.usado === true ? "" : `<button class="btn perigo pequeno btn-revogar-codigo-revisao" data-id="${c.id}">Revogar</button>`}</td>
+    </tr>`).join("");
+
+  container.innerHTML = `
+    <div class="linha-form">
+      <div>
+        <label>Aluno (precisa já estar matriculado e aprovado nesta turma)</label>
+        <select id="select-aluno-codigo-revisao">
+          <option value="">Selecione...</option>
+          ${aprovados.map(m => `<option value="${escapeHtml(m.alunoEmail)}" data-nome="${escapeHtml(m.alunoNome)}">${escapeHtml(m.alunoNome)} (${escapeHtml(m.alunoEmail)})</option>`).join("")}
+        </select>
+      </div>
+      <div style="flex:0;"><button class="btn" id="btn-gerar-codigo-revisao">Gerar código</button></div>
+    </div>
+    <div class="table-container" style="margin-top:12px;">
+      <table>
+        <thead><tr><th>Aluno</th><th>Código</th><th>Status</th><th>Criado em</th><th>Ação</th></tr></thead>
+        <tbody>${linhasCodigos || `<tr><td colspan="5">Nenhum código gerado ainda nesta turma.</td></tr>`}</tbody>
+      </table>
+    </div>`;
+
+  document.getElementById("btn-gerar-codigo-revisao").addEventListener("click", async () => {
+    const select = document.getElementById("select-aluno-codigo-revisao");
+    const alunoEmail = select.value;
+    const alunoNome = select.selectedOptions[0] ? select.selectedOptions[0].dataset.nome : "";
+    if (!alunoEmail) return toast("Selecione o aluno", "erro");
+    if (!cacheTurma) return toast("Aguarde o carregamento da turma e tente de novo", "erro");
+    showLoading();
+    try {
+      const codigo = await gerarCodigoRevisaoNotas(cacheTurma, alunoEmail, alunoNome);
+      alert(`Código gerado para ${alunoNome}: ${codigo}\n\nRepasse esse código ao aluno (fora da plataforma). Ele vai usá-lo na tela "Minhas Turmas" para liberar o envio do documento de revisão de notas.`);
+      toast("Código gerado", "sucesso");
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  });
+
+  container.querySelectorAll(".btn-revogar-codigo-revisao").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const ok = confirm("Revogar esse código? Ele deixa de funcionar caso o aluno tente usá-lo.");
+      if (!ok) return;
+      showLoading();
+      try {
+        await db.collection("codigosRevisao").doc(btn.dataset.id).delete();
+        toast("Código revogado", "sucesso");
+      } catch (e){
+        toast(e.message, "erro");
+      } finally { hideLoading(); }
+    });
+  });
+}
+
+function renderPedidosRevisaoNotas(){
+  const container = document.getElementById("tabela-pedidos-revisao");
+  if (!container) return;
+  const usados = cacheCodigosRevisao.filter(c => c.usado === true);
+  const linhas = usados.map(c => {
+    const doc = cacheDocumentos[c.alunoEmail + "_revisaoNotas"];
+    const status = doc ? doc.status : "pendente";
+    const info = STATUS_DOC_INFO[status];
+    const link = doc && doc.arquivoURL ? `<br><a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener">ver arquivo</a>` : "";
+    const acoesValidacao = (doc && status === "enviado") ? `
+      <div class="btn-group" style="margin-top:6px;">
+        <button class="btn sucesso pequeno btn-validar" data-id="${doc.id}">Validar</button>
+        <button class="btn perigo pequeno btn-rejeitar" data-id="${doc.id}">Rejeitar</button>
+      </div>` : "";
+    const acaoApagar = doc ? `
+      <div style="margin-top:6px;">
+        <button class="btn perigo pequeno btn-apagar-documento" data-id="${doc.id}">Apagar</button>
+      </div>` : "";
+    return `
+      <tr>
+        <td>${escapeHtml(c.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(c.alunoEmail)}</span></td>
+        <td>${badge(info)}${link}${acoesValidacao}${acaoApagar}${renderHistoricoHtml(doc)}</td>
+      </tr>`;
+  }).join("");
+
+  container.innerHTML = `
+    <table>
+      <thead><tr><th>Aluno</th><th>Documento</th></tr></thead>
+      <tbody>${linhas || `<tr><td colspan="2">Nenhum pedido de revisão de notas no momento.</td></tr>`}</tbody>
+    </table>`;
+
+  container.querySelectorAll(".btn-validar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, true)));
+  container.querySelectorAll(".btn-rejeitar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, false)));
+  container.querySelectorAll(".btn-apagar-documento").forEach(b => b.addEventListener("click", () => apagarDocumento(b.dataset.id)));
+}
+
 async function apagarDocumento(documentoId){
   const ok = confirm("Tem certeza que deseja apagar este documento?\n\nO aluno vai precisar enviar de novo (mesmo que já estivesse validado). O arquivo já salvo no Google Drive não é apagado automaticamente — apague-o lá também se quiser.");
   if (!ok) return;
@@ -1722,6 +1857,15 @@ function renderAlunoTurmas(){
         <summary style="cursor:pointer;font-weight:600;color:var(--azul-escuro);">Semestres anteriores</summary>
         <div class="grid-cards" id="grid-turmas-aluno-arquivadas" style="margin-top:14px;">Carregando...</div>
       </details>
+    </div>
+    <div class="card">
+      <h2>Revisão de notas</h2>
+      <p style="font-size:.85em;color:#777;">Se você recebeu um código de revisão de notas do administrador, digite abaixo para liberar o envio do documento.</p>
+      <div class="linha-form">
+        <div><label>Código de revisão de notas</label><input type="text" id="input-codigo-revisao" placeholder="Ex: AB12CD" style="text-transform:uppercase;"></div>
+        <div style="flex:0;"><button class="btn" id="btn-usar-codigo-revisao">Usar código</button></div>
+      </div>
+      <div id="lista-revisoes-notas-aluno" style="margin-top:16px;"></div>
     </div>`;
 
   document.getElementById("btn-entrar-turma").addEventListener("click", async () => {
@@ -1735,6 +1879,79 @@ function renderAlunoTurmas(){
       toast(e.message, "erro");
     } finally { hideLoading(); }
   });
+
+  document.getElementById("btn-usar-codigo-revisao").addEventListener("click", async () => {
+    const codigo = document.getElementById("input-codigo-revisao").value.trim().toUpperCase();
+    if (!codigo) return toast("Informe o código", "erro");
+    showLoading();
+    try {
+      await usarCodigoRevisaoNotas(codigo);
+      document.getElementById("input-codigo-revisao").value = "";
+      toast("Código aceito! Veja abaixo para enviar o documento.", "sucesso");
+    } catch (e){
+      toast(e.message, "erro");
+    } finally { hideLoading(); }
+  });
+
+  let minhasRevisoesNotas = [];
+  let documentosRevisaoNotas = {}; // turmaId -> doc
+
+  function renderRevisoesNotasAluno(){
+    const container = document.getElementById("lista-revisoes-notas-aluno");
+    if (!container) return;
+    if (minhasRevisoesNotas.length === 0){
+      container.innerHTML = "";
+      return;
+    }
+    container.innerHTML = minhasRevisoesNotas.map(c => {
+      const doc = documentosRevisaoNotas[c.turmaId];
+      const status = doc ? doc.status : "pendente";
+      const info = STATUS_DOC_INFO[status];
+      const travado = status === "validado";
+      const link = doc && doc.arquivoURL ? `<a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo enviado</a>` : "";
+      const obs = (status === "rejeitado" && doc && doc.observacao) ? `<div class="aviso" style="margin-top:8px;">Motivo da rejeição: ${escapeHtml(doc.observacao)}</div>` : "";
+      return `
+        <div class="doc-linha">
+          <div class="doc-nome">${escapeHtml(c.turmaNome)}<br>${badge(info)} ${link}
+            ${obs}
+            ${renderHistoricoHtml(doc)}
+          </div>
+          <div>
+            ${travado ? "" : `
+              <input type="file" data-turma="${escapeHtml(c.turmaId)}" class="input-upload-revisao" style="max-width:220px;display:inline-block;">
+              <button class="btn pequeno btn-enviar-revisao" data-turma="${escapeHtml(c.turmaId)}" data-turma-nome="${escapeHtml(c.turmaNome)}">Enviar</button>
+            `}
+          </div>
+        </div>`;
+    }).join("");
+
+    container.querySelectorAll(".btn-enviar-revisao").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const turmaId = btn.dataset.turma;
+        const turmaNome = btn.dataset.turmaNome;
+        const input = container.querySelector(`.input-upload-revisao[data-turma="${CSS.escape(turmaId)}"]`);
+        if (!input.files[0]) return toast("Selecione um arquivo primeiro", "erro");
+        enviarRevisaoNotas(turmaId, turmaNome, input.files[0]);
+      });
+    });
+  }
+
+  const unsubCodigosRevisaoAluno = db.collection("codigosRevisao")
+    .where("alunoEmail", "==", currentUser.email)
+    .where("usado", "==", true)
+    .onSnapshot(snap => {
+      minhasRevisoesNotas = snap.docs.map(d => d.data());
+      renderRevisoesNotasAluno();
+    });
+  const unsubDocsRevisaoAluno = db.collection("documentos")
+    .where("alunoEmail", "==", currentUser.email)
+    .where("tipo", "==", "revisaoNotas")
+    .onSnapshot(snap => {
+      documentosRevisaoNotas = {};
+      snap.forEach(d => { const doc = d.data(); documentosRevisaoNotas[doc.turmaId] = { id: d.id, ...doc }; });
+      renderRevisoesNotasAluno();
+    });
+  activeUnsubs.push(unsubCodigosRevisaoAluno, unsubDocsRevisaoAluno);
 
   let alunoMatriculas = [];
   let turmasArquivadasIds = new Set();
@@ -1827,6 +2044,16 @@ async function solicitarEntradaTurma(codigo){
     status: "pendente", origem: "solicitacao", criadoEm: serverTs()
   });
   toast("Solicitação enviada! Aguarde a aprovação do professor.", "sucesso");
+}
+
+async function usarCodigoRevisaoNotas(codigo){
+  const busca = await db.collection("codigosRevisao").where("codigo", "==", codigo).limit(1).get();
+  if (busca.empty) throw new Error("Código inválido.");
+  const doc = busca.docs[0];
+  const dados = doc.data();
+  if (dados.alunoEmail !== currentUser.email) throw new Error("Esse código não foi emitido para o seu e-mail.");
+  if (dados.usado === true) throw new Error("Esse código já foi utilizado.");
+  await doc.ref.update({ usado: true, usadoEm: serverTs() });
 }
 
 function renderAlunoTurmaDetalhe(){
@@ -1987,6 +2214,27 @@ async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, fi
   } finally { hideLoading(); }
 }
 
+async function enviarRevisaoNotas(turmaId, turmaNome, file){
+  if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
+    return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
+  }
+  showLoading();
+  try {
+    const resultado = await enviarArquivoParaDrive(file, { tipo: "revisaoNotas", turmaNome, alunoNome: currentUser.name });
+    const docId = `${turmaId}_${currentUser.email}_revisaoNotas`;
+    await db.collection("documentos").doc(docId).set({
+      turmaId, alunoEmail: currentUser.email, alunoNome: currentUser.name, tipo: "revisaoNotas",
+      status: "enviado", arquivoNome: file.name, arquivoURL: resultado.fileUrl, driveFileId: resultado.fileId || "",
+      enviadoEm: serverTs(), observacao: "",
+      historico: firebase.firestore.FieldValue.arrayUnion({ tipo: "enviado", por: currentUser.name, em: new Date().toISOString() })
+    }, { merge: true });
+    toast("Pedido de revisão enviado! Aguardando retorno do professor.", "sucesso");
+  } catch (e){
+    console.error(e);
+    toast("Erro ao enviar: " + e.message, "erro");
+  } finally { hideLoading(); }
+}
+
 /* ======================================================================
    8. TEXTOS DE AJUDA (regras / apps script)
    ====================================================================== */
@@ -2056,6 +2304,14 @@ service cloud.firestore {
       allow read: if estouAtivo();
       allow create, update: if estouAtivo();
       allow delete: if souProfessor() || souAdmin();
+    }
+
+    // código de revisão de notas: só o admin gera (ligado a um aluno específico),
+    // o próprio aluno (ou admin) marca como usado quando digita o código.
+    match /codigosRevisao/{codigoId} {
+      allow read: if estouAtivo();
+      allow create, delete: if souAdmin();
+      allow update: if estouAtivo() && (souAdmin() || resource.data.alunoEmail == meuEmail());
     }
 
     // ---------- Portal de Campos de Estágio ----------

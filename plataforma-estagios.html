@@ -307,7 +307,7 @@ function barraDocumentoHtml(tipo, aceitos, total){
     </div>`;
 }
 
-const ROTULO_HISTORICO = { enviado: "Enviado", validado: "Validado", rejeitado: "Rejeitado" };
+const ROTULO_HISTORICO = { enviado: "Enviado", validado: "Validado", rejeitado: "Rejeitado", enviado_admin: "Enviado pelo admin" };
 
 function renderHistoricoHtml(doc){
   if (!doc) return "";
@@ -1539,6 +1539,7 @@ async function responderSolicitacao(matriculaId, aprovado){
 function renderMatrizDocumentos(){
   const container = document.getElementById("tabela-documentos");
   if (!container) return;
+  const souAdmin = currentUser.role === "admin";
   const aprovados = cacheMatriculas.filter(m => m.status === "aprovado");
   const linhas = aprovados.map(m => {
     const celulas = TIPOS_DOCUMENTO.map(tipo => {
@@ -1555,7 +1556,12 @@ function renderMatrizDocumentos(){
         <div style="margin-top:6px;">
           <button class="btn perigo pequeno btn-apagar-documento" data-id="${doc.id}">Apagar</button>
         </div>` : "";
-      return `<td>${badge(info)}${link}${acoesValidacao}${acaoApagar}${renderHistoricoHtml(doc)}</td>`;
+      const uploadAdmin = souAdmin ? `
+        <div style="margin-top:8px;border-top:1px dashed #ddd;padding-top:6px;">
+          <input type="file" class="input-upload-admin" data-aluno-email="${escapeHtml(m.alunoEmail)}" data-aluno-nome="${escapeHtml(m.alunoNome)}" data-tipo="${tipo.id}" style="max-width:150px;font-size:.75em;display:inline-block;">
+          <button class="btn secundario pequeno btn-enviar-admin" data-aluno-email="${escapeHtml(m.alunoEmail)}" data-aluno-nome="${escapeHtml(m.alunoNome)}" data-tipo="${tipo.id}">${doc ? "Substituir" : "Enviar"} em nome do aluno</button>
+        </div>` : "";
+      return `<td>${badge(info)}${link}${acoesValidacao}${acaoApagar}${renderHistoricoHtml(doc)}${uploadAdmin}</td>`;
     }).join("");
     return `<tr><td>${escapeHtml(m.alunoNome)}<br><span style="color:#888;font-size:.8em;">${escapeHtml(m.alunoEmail)}</span></td>${celulas}</tr>`;
   }).join("");
@@ -1569,6 +1575,16 @@ function renderMatrizDocumentos(){
   container.querySelectorAll(".btn-validar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, true)));
   container.querySelectorAll(".btn-rejeitar").forEach(b => b.addEventListener("click", () => validarDocumento(b.dataset.id, false)));
   container.querySelectorAll(".btn-apagar-documento").forEach(b => b.addEventListener("click", () => apagarDocumento(b.dataset.id)));
+  container.querySelectorAll(".btn-enviar-admin").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tipo = btn.dataset.tipo;
+      const alunoEmail = btn.dataset.alunoEmail;
+      const alunoNome = btn.dataset.alunoNome;
+      const input = container.querySelector(`.input-upload-admin[data-aluno-email="${CSS.escape(alunoEmail)}"][data-tipo="${CSS.escape(tipo)}"]`);
+      if (!input.files[0]) return toast("Selecione um arquivo primeiro", "erro");
+      enviarDocumentoComoAdmin(selectedTurmaId, alunoEmail, alunoNome, tipo, input.files[0]);
+    });
+  });
 }
 
 async function apagarDocumento(documentoId){
@@ -1831,6 +1847,36 @@ async function enviarDocumento(tipo, file){
     }, { merge: true });
 
     toast("Documento enviado! Aguardando validação do professor.", "sucesso");
+  } catch (e){
+    console.error(e);
+    toast("Erro ao enviar documento: " + e.message, "erro");
+  } finally { hideLoading(); }
+}
+
+async function enviarDocumentoComoAdmin(turmaId, alunoEmail, alunoNome, tipo, file){
+  if (currentUser.role !== "admin") return;
+  if (file.size > LIMITE_TAMANHO_MB * 1024 * 1024){
+    return toast(`Arquivo muito grande (máximo ${LIMITE_TAMANHO_MB}MB).`, "erro");
+  }
+  const ok = confirm(`Enviar este arquivo como "${TIPOS_DOCUMENTO.find(t => t.id === tipo).nome}" em nome de ${alunoNome}?`);
+  if (!ok) return;
+  showLoading();
+  try {
+    const resultado = await enviarArquivoParaDrive(file, {
+      tipo, turmaNome: cacheTurma ? cacheTurma.nome : turmaId, alunoNome
+    });
+
+    const docId = `${turmaId}_${alunoEmail}_${tipo}`;
+    await db.collection("documentos").doc(docId).set({
+      turmaId, alunoEmail, alunoNome, tipo,
+      status: "enviado", arquivoNome: file.name, arquivoURL: resultado.fileUrl, driveFileId: resultado.fileId || "",
+      enviadoEm: serverTs(), observacao: "",
+      historico: firebase.firestore.FieldValue.arrayUnion({
+        tipo: "enviado_admin", por: currentUser.name, em: new Date().toISOString(), mensagem: `Enviado pelo admin em nome de ${alunoNome}`
+      })
+    }, { merge: true });
+
+    toast("Documento enviado em nome do aluno", "sucesso");
   } catch (e){
     console.error(e);
     toast("Erro ao enviar documento: " + e.message, "erro");

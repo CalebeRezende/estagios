@@ -932,6 +932,7 @@ function renderAdminAlunoDetalhe(){
 
   let matriculasAluno = [];
   let documentosAluno = {};
+  let turmasMap = {};
 
   function renderDetalheAluno(){
     const container = document.getElementById("turmas-aluno-admin");
@@ -952,10 +953,37 @@ function renderAdminAlunoDetalhe(){
       const linhasDocs = m.status === "aprovado"
         ? TIPOS_DOCUMENTO.map(tipo => linhaDoc(tipo, documentosAluno[m.turmaId + "_" + tipo.id])).join("") + (docRevisao ? linhaDoc(TIPO_REVISAO_NOTAS, docRevisao) : "")
         : "<p style=\"font-size:.85em;color:#888;\">Documentos liberados depois que a matrícula for aprovada.</p>";
+      const turmaCompleta = turmasMap[m.turmaId] || {};
+      const previewAluno = m.status === "aprovado" ? `
+        <details style="margin-top:10px;background:#f7f9fb;border-radius:8px;padding:10px 14px;">
+          <summary style="cursor:pointer;font-weight:600;color:var(--azul);">👁️ Ver como o aluno vê (somente leitura)</summary>
+          <div style="margin-top:10px;">
+            ${turmaCompleta.prazoDisciplina ? `<p style="font-size:.85em;color:#777;">Prazo final da disciplina: <b>${fmtDataSimples(turmaCompleta.prazoDisciplina)}</b></p>` : ""}
+            ${TIPOS_DOCUMENTO.map(tipo => {
+              const doc = documentosAluno[m.turmaId + "_" + tipo.id];
+              const status = doc ? doc.status : "pendente";
+              const info = STATUS_DOC_INFO[status];
+              const link = doc && doc.arquivoURL ? `<a href="${escapeHtml(doc.arquivoURL)}" target="_blank" rel="noopener" style="font-size:.85em;">ver arquivo enviado</a>` : "";
+              const obsBox = (status === "rejeitado" && doc && doc.observacao) ? `<div class="aviso" style="margin-top:8px;">Motivo da rejeição: ${escapeHtml(doc.observacao)}</div>` : "";
+              const prazo = turmaCompleta[tipo.campoPrazo];
+              const atrasado = status !== "validado" && prazoVencido(prazo);
+              const prazoHtml = prazo ? `<div style="font-size:.8em;margin-top:4px;color:${atrasado ? "#e74c3c" : "#555"};">📅 Prazo: <b>${fmtDataSimples(prazo)}</b>${atrasado ? " — atrasado" : ""}</div>` : "";
+              return `
+                <div class="doc-linha">
+                  <div class="doc-nome">${escapeHtml(tipo.nome)}<br>${badge(info)} ${link}
+                    ${prazoHtml}
+                    ${tipo.instrucao ? `<div style="font-size:.8em;color:#777;font-weight:normal;margin-top:6px;max-width:420px;">💡 ${tipo.instrucao}</div>` : ""}
+                    ${obsBox}
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>
+        </details>` : "";
       return `
         <div style="border:1px solid #eee;border-radius:10px;padding:16px;margin-bottom:14px;">
           <div class="secao-titulo"><h3 style="margin:0;">${escapeHtml(m.turmaNome)}</h3>${badge(infoMat)}</div>
           ${linhasDocs}
+          ${previewAluno}
         </div>`;
     }).join("");
   }
@@ -969,7 +997,12 @@ function renderAdminAlunoDetalhe(){
     snap.forEach(d => { const doc = d.data(); documentosAluno[doc.turmaId + "_" + doc.tipo] = doc; });
     renderDetalheAluno();
   });
-  activeUnsubs.push(unsubMat, unsubDocs);
+  const unsubTurmas = db.collection("turmas").onSnapshot(snap => {
+    turmasMap = {};
+    snap.forEach(d => { turmasMap[d.id] = d.data(); });
+    renderDetalheAluno();
+  });
+  activeUnsubs.push(unsubMat, unsubDocs, unsubTurmas);
 }
 
 function renderAdminTurmas(){
